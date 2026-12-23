@@ -84,6 +84,10 @@ final class EventTransformerManagerTests: XCTestCase {
                     mouseEvent(type: .otherMouseDown, button: button),
                     in: .init(device: nil)
                 ))
+                // Move past the click tolerance so the trigger is held to scroll.
+                let start = try mouseEvent(type: .otherMouseDragged, button: button)
+                start.setDoubleValueField(.mouseEventDeltaY, value: 20)
+                XCTAssertNil(route.transform(start, in: .init(device: nil)))
             }
             let movement = try mouseEvent(type: .mouseMoved, button: button)
             movement.location = CGPoint(x: 123, y: 456)
@@ -575,15 +579,21 @@ final class EventTransformerManagerTests: XCTestCase {
             withProcess: secondProcess,
             withDisplay: nil
         )
-        let firstReverseTransformer = try XCTUnwrap((firstTransformer as? [EventTransformer])?
-            .compactMap { $0 as? ReverseScrollingTransformer }
-            .first)
-        let cachedFirstReverseTransformer = try XCTUnwrap((cachedFirstTransformer as? [EventTransformer])?
-            .compactMap { $0 as? ReverseScrollingTransformer }
-            .first)
-        let secondReverseTransformer = try XCTUnwrap((secondTransformer as? [EventTransformer])?
-            .compactMap { $0 as? ReverseScrollingTransformer }
-            .first)
+        let firstReverseTransformer = try XCTUnwrap(
+            (firstTransformer as? [EventTransformer])?
+                .compactMap { $0 as? ReverseScrollingTransformer }
+                .first
+        )
+        let cachedFirstReverseTransformer = try XCTUnwrap(
+            (cachedFirstTransformer as? [EventTransformer])?
+                .compactMap { $0 as? ReverseScrollingTransformer }
+                .first
+        )
+        let secondReverseTransformer = try XCTUnwrap(
+            (secondTransformer as? [EventTransformer])?
+                .compactMap { $0 as? ReverseScrollingTransformer }
+                .first
+        )
 
         XCTAssertIdentical(firstReverseTransformer, cachedFirstReverseTransformer)
         XCTAssertNotIdentical(firstReverseTransformer, secondReverseTransformer)
@@ -751,9 +761,8 @@ final class EventTransformerManagerTests: XCTestCase {
             withMouseLocationPid: nil,
             withDisplay: "Display B"
         )
-        XCTAssertTrue((nextResolution.transformer as? [EventTransformer])?
-            .compactMap { $0 as? ButtonMappingTransformer }
-            .isEmpty == true)
+        let nextTransformers = try XCTUnwrap(nextResolution.transformer as? [EventTransformer])
+        XCTAssertTrue(nextTransformers.compactMap { $0 as? ButtonMappingTransformer }.isEmpty)
     }
 
     func testOwnedReleaseUsesOriginalButtonSwapAcrossSchemeBoundary() throws {
@@ -1318,6 +1327,58 @@ final class EventTransformerManagerTests: XCTestCase {
         ))
     }
 
+    func testCachedRoutesFollowTheSharedAutoScrollTransformer() throws {
+        func scheme(display: String, reverse: Bool) -> Scheme {
+            var scheme = Scheme(if: [.init(display: display)])
+            scheme.buttons.autoScroll.enabled = true
+            scheme.buttons.autoScroll.modes = [.hold]
+            scheme.buttons.autoScroll.trigger = .init(button: .mouse(2))
+            scheme.buttons.autoScroll.reverse = reverse
+            return scheme
+        }
+        ConfigurationState.shared.configuration = .init(schemes: [
+            scheme(display: "Display A", reverse: true),
+            scheme(display: "Display B", reverse: false)
+        ])
+        let manager = makeManager()
+        func route(_ display: String) throws -> [EventTransformer] {
+            try XCTUnwrap(manager.get(withDevice: nil, withPid: nil, withDisplay: display) as? [EventTransformer])
+        }
+        func autoScroll(_ display: String) throws -> AutoScrollTransformer {
+            try XCTUnwrap(route(display).compactMap { $0 as? AutoScrollTransformer }.first)
+        }
+
+        // Display B replaces the shared transformer, so Display A's cached one is stale.
+        let staleA = try autoScroll("Display A")
+        XCTAssertNotIdentical(try autoScroll("Display B"), staleA)
+        let currentA = try autoScroll("Display A")
+        XCTAssertNotIdentical(currentA, staleA)
+        XCTAssertIdentical(try autoScroll("Display A"), currentA)
+
+        let routeA = try route("Display A")
+        XCTAssertNil(try routeA.transform(
+            mouseEvent(type: .otherMouseDown, button: .center),
+            in: .init(device: nil)
+        ))
+        _ = try routeA.transform(
+            mouseEvent(type: .otherMouseDragged, button: .center, location: CGPoint(x: 40, y: 0)),
+            in: .init(device: nil)
+        )
+        XCTAssertTrue(currentA.isAutoscrollActive)
+
+        // The session keeps receiving events after the pointer enters Display B.
+        XCTAssertIdentical(try autoScroll("Display B"), currentA)
+
+        _ = try route("Display B").transform(
+            mouseEvent(type: .otherMouseUp, button: .center, location: CGPoint(x: 40, y: 0)),
+            in: .init(device: nil)
+        )
+        XCTAssertFalse(currentA.isAutoscrollActive)
+
+        // Once the session ends, Display B gets its own configuration back.
+        XCTAssertNotIdentical(try autoScroll("Display B"), currentA)
+    }
+
     func testCancelingLostLogitechControlStopsAutoScrollWithoutMappingOwner() throws {
         let identity = LogitechControlIdentity(controlID: 0x00C4)
         var scheme = Scheme()
@@ -1791,9 +1852,11 @@ final class EventTransformerManagerTests: XCTestCase {
             withMouseLocationPid: nil,
             withDisplay: nil
         )
-        let buttonMappingTransformer = try XCTUnwrap((transformer as? [EventTransformer])?
-            .compactMap { $0 as? ButtonMappingTransformer }
-            .first)
+        let buttonMappingTransformer = try XCTUnwrap(
+            (transformer as? [EventTransformer])?
+                .compactMap { $0 as? ButtonMappingTransformer }
+                .first
+        )
 
         XCTAssertEqual(buttonMappingTransformer.universalBackForward, .both)
     }
@@ -2224,9 +2287,11 @@ final class EventTransformerManagerTests: XCTestCase {
     private func buttonMappingTransformer(
         in transformer: EventTransformer
     ) throws -> ButtonMappingTransformer {
-        try XCTUnwrap((transformer as? [EventTransformer])?
-            .compactMap { $0 as? ButtonMappingTransformer }
-            .first)
+        try XCTUnwrap(
+            (transformer as? [EventTransformer])?
+                .compactMap { $0 as? ButtonMappingTransformer }
+                .first
+        )
     }
 
     private func logitech(

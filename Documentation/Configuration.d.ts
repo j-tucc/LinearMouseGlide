@@ -489,7 +489,7 @@ declare namespace Scheme {
 
     /**
      * @title Redirects to scroll trigger
-     * @description If set, pointer movements are redirected to scroll events only while this trigger is held. The trigger press is not sent to applications. Requires redirectsToScroll to be true.
+     * @description If set, pointer movements are redirected to scroll events only while this trigger is held. A quick click without moving the pointer is sent as a normal click; otherwise the trigger press is not sent to applications. Requires redirectsToScroll to be true.
      */
     redirectsToScrollTrigger?: Pointer.RedirectsToScrollTrigger;
   };
@@ -603,16 +603,17 @@ declare namespace Scheme {
       mode?: SingleValueOrArray<AutoScroll.Mode>;
 
       /**
-       * @description Adjust the auto scroll speed multiplier.
-       * @default 1
-       */
-      speed?: number;
-
-      /**
        * @title Trigger
        * @description Choose the mouse button and modifier keys used to activate auto scroll.
        */
       trigger?: AutoScroll.Trigger;
+
+      /**
+       * @title Reverse direction
+       * @description Scroll the content in the direction the pointer moves, like dragging it, instead of moving the view toward the pointer.
+       * @default false
+       */
+      reverse?: boolean;
     };
 
     namespace AutoScroll {

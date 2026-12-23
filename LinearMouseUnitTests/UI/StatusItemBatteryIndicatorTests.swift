@@ -91,22 +91,24 @@ final class StatusItemBatteryIndicatorTests: XCTestCase {
         let activeDevice = NSObject()
         let selectedDevice = NSObject()
 
-        XCTAssertTrue(
+        XCTAssertIdentical(
             StatusItem.menuBarBatteryDevice(
                 activeDeviceRef: WeakRef(activeDevice),
                 selectedDeviceRef: WeakRef(selectedDevice)
-            ) === activeDevice
+            ),
+            activeDevice
         )
     }
 
     func testMenuBarBatteryDeviceFallsBackToSelectedDevice() {
         let selectedDevice = NSObject()
 
-        XCTAssertTrue(
+        XCTAssertIdentical(
             StatusItem.menuBarBatteryDevice(
                 activeDeviceRef: nil,
                 selectedDeviceRef: WeakRef(selectedDevice)
-            ) === selectedDevice
+            ),
+            selectedDevice
         )
     }
 
@@ -145,6 +147,25 @@ final class StatusItemBatteryIndicatorTests: XCTestCase {
             ),
             15
         )
+    }
+
+    func testReceiverDeviceBatteryLevelPrefersTheSlotObservation() {
+        // A refresh after reconnection publishes the identity without a level.
+        let identity = ReceiverLogicalDeviceIdentity(
+            receiverLocationID: 1,
+            slot: 2,
+            kind: .mouse,
+            name: "Mouse B",
+            serialNumber: nil,
+            productID: nil,
+            batteryLevel: nil
+        )
+        let inventory = [
+            ConnectedBatteryDeviceInfo(id: "receiver|1|2", name: "Mouse B", batteryLevel: 45)
+        ]
+
+        XCTAssertEqual(ConnectedBatteryDeviceInfo.batteryLevel(of: identity, inventory: inventory), 45)
+        XCTAssertNil(ConnectedBatteryDeviceInfo.batteryLevel(of: identity, inventory: []))
     }
 
     func testCurrentDeviceBatteryLevelFallsBackToDirectDeviceInventory() {

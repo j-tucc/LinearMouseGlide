@@ -151,6 +151,8 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         let serialNumber: String?
         let batteryLevel: Int?
         let hasLiveMetadata: Bool
+        /// False when only part of `name` could be read.
+        var hasCompleteName = true
     }
 
     struct ReceiverSlotMetadata {
@@ -253,6 +255,8 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         /// and other non-pointing devices that are intentionally absent from
         /// `identities`.
         let observedSlotKinds: [UInt8: UInt8]
+        /// Slots whose identity carries only part of the device's name.
+        let incompleteNameSlots: Set<UInt8>
 
         var hasCompletePresence: Bool {
             inventoryAvailable && expectedDeviceCount?.hasCompletePresence(
@@ -268,7 +272,8 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             liveReachableSlots: Set<UInt8>,
             expectedDeviceCount: ReceiverDeviceCount? = nil,
             inventoryAvailable: Bool = true,
-            observedSlotKinds: [UInt8: UInt8] = [:]
+            observedSlotKinds: [UInt8: UInt8] = [:],
+            incompleteNameSlots: Set<UInt8> = []
         ) {
             self.identities = identities
             self.connectionSnapshots = connectionSnapshots
@@ -276,6 +281,7 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             self.expectedDeviceCount = expectedDeviceCount
             self.inventoryAvailable = inventoryAvailable
             self.observedSlotKinds = observedSlotKinds
+            self.incompleteNameSlots = incompleteNameSlots
         }
     }
 
@@ -287,6 +293,8 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         let productID: Int?
         let batteryLevel: Int?
         let hasLiveMetadata: Bool
+        /// False when `name` is the receiver's fallback rather than one read for the slot.
+        var hasSlotName = true
     }
 
     private enum ApproximateBatteryLevel: UInt8 {
@@ -342,6 +350,22 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         }
 
         return nil
+    }
+
+    /// Interprets the device count a receiver reports in register 0x02.
+    ///
+    /// A Unifying receiver counts every paired device, including offline ones: with four pairings
+    /// and one device online it reports 4. Treating that as a connected count never matches while
+    /// any paired device is offline. Lightspeed receivers keep the connected-count interpretation.
+    static func classicReceiverDeviceCount(
+        _ count: Int,
+        vendorID: Int?,
+        productID: Int?,
+        transport: String?
+    ) -> ReceiverDeviceCount {
+        receiverProtocolFamily(vendorID: vendorID, productID: productID, transport: transport) == .classic
+            ? .paired(count)
+            : .connected(count)
     }
 
     static func supportsClassicReceiverMonitoring(vendorID: Int?, productID: Int?, transport: String?) -> Bool {
@@ -525,18 +549,20 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         let activeSlots = Set(discovery.connectionSnapshots.compactMap { slot, snapshot in
             snapshot.isConnected ? slot : nil
         }).union(discovery.liveReachableSlots)
-        let activeKinds = Dictionary(uniqueKeysWithValues: activeSlots.compactMap { slot -> (
-            UInt8,
-            ReceiverLogicalDeviceKind
-        )? in
-            guard let kind = resolveReceiverLogicalDeviceKind(
-                snapshotRaw: discovery.connectionSnapshots[slot]?.kind,
-                pairingRaw: discovery.observedSlotKinds[slot]
-            ) else {
-                return nil
+        let activeKinds = Dictionary(
+            uniqueKeysWithValues: activeSlots.compactMap { slot -> (
+                UInt8,
+                ReceiverLogicalDeviceKind
+            )? in
+                guard let kind = resolveReceiverLogicalDeviceKind(
+                    snapshotRaw: discovery.connectionSnapshots[slot]?.kind,
+                    pairingRaw: discovery.observedSlotKinds[slot]
+                ) else {
+                    return nil
+                }
+                return (slot, kind)
             }
-            return (slot, kind)
-        })
+        )
         let activeIdentities = discovery.identities.filter { activeSlots.contains($0.slot) }
 
         let normalizedSerial = LogitechStableSerial.normalize(device.serialNumber)
@@ -665,12 +691,15 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
         )
     }
 
+    /// `readsName` can be turned off by callers that compare only stable
+    /// identifiers, so the optional name read does not spend their deadline.
     func validateReceiverSlotIdentity(
         for device: VendorSpecificDeviceContext,
         slot: UInt8,
         connectionSnapshot: ReceiverConnectionSnapshot? = nil,
         using receiverChannel: LogitechReceiverChannel,
         deadline: Date,
+        readsName: Bool = true,
         until shouldContinue: @escaping () -> Bool
     ) -> ReceiverLogicalDeviceIdentity? {
         guard let locationID = receiverChannel.locationID else {
@@ -685,12 +714,14 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             slotInfo = receiverChannel.validateBoltSlotIdentity(
                 slot,
                 deadline: deadline,
+                readsName: readsName,
                 until: shouldContinue
             )
         } else {
             slotInfo = receiverChannel.validateSlotIdentity(
                 slot,
                 deadline: deadline,
+                readsName: readsName,
                 until: shouldContinue
             )
         }
@@ -708,7 +739,7 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             receiverLocationID: locationID,
             slot: slot,
             kind: kind,
-            name: device.product ?? device.name,
+            name: slotInfo.name ?? device.product ?? device.name,
             serialNumber: slotInfo.serialNumber,
             productID: slotInfo.productID,
             batteryLevel: nil
@@ -924,18 +955,20 @@ struct LogitechHIDPPDeviceMetadataProvider: VendorSpecificDeviceMetadataProvider
             snapshot.isConnected ? slot : nil
         }).union(slots.filter(\.hasLiveMetadata).map(\.slot))
         let candidatesBySlot = Dictionary(uniqueKeysWithValues: slots.map { ($0.slot, $0) })
-        let resolvedKinds = Dictionary(uniqueKeysWithValues: activeSlots.compactMap { slot -> (
-            UInt8,
-            ReceiverLogicalDeviceKind
-        )? in
-            guard let kind = resolveReceiverLogicalDeviceKind(
-                snapshotRaw: connectionSnapshots[slot]?.kind,
-                pairingRaw: candidatesBySlot[slot]?.kind
-            ) else {
-                return nil
+        let resolvedKinds = Dictionary(
+            uniqueKeysWithValues: activeSlots.compactMap { slot -> (
+                UInt8,
+                ReceiverLogicalDeviceKind
+            )? in
+                guard let kind = resolveReceiverLogicalDeviceKind(
+                    snapshotRaw: connectionSnapshots[slot]?.kind,
+                    pairingRaw: candidatesBySlot[slot]?.kind
+                ) else {
+                    return nil
+                }
+                return (slot, kind)
             }
-            return (slot, kind)
-        })
+        )
 
         let pointingSlotsWithCandidates = Set(activeSlots.filter { slot in
             guard resolvedKinds[slot]?.isPointingDevice == true,
@@ -1425,6 +1458,8 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
                         slot: slot,
                         using: channel,
                         deadline: deadline,
+                        // Only the serial number is compared before restoring settings.
+                        readsName: false,
                         until: shouldContinue
                     )
                 LogitechReceiverChannel.deliverOnMainRunLoop {
@@ -2173,9 +2208,17 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
         return .init(
             slots: pairedSlots,
             connectionSnapshots: connectionSnapshots,
-            expectedDeviceCount: connectedDeviceCount
-                .map(LogitechHIDPPDeviceMetadataProvider.ReceiverDeviceCount.connected),
+            expectedDeviceCount: connectedDeviceCount.map(receiverDeviceCount),
             inventoryAvailable: true
+        )
+    }
+
+    private func receiverDeviceCount(_ count: Int) -> LogitechHIDPPDeviceMetadataProvider.ReceiverDeviceCount {
+        LogitechHIDPPDeviceMetadataProvider.classicReceiverDeviceCount(
+            count,
+            vendorID: vendorID,
+            productID: productID,
+            transport: transport
         )
     }
 
@@ -2256,6 +2299,7 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
     func validateSlotIdentity(
         _ slot: UInt8,
         deadline: Date,
+        readsName: Bool = true,
         until shouldContinue: @escaping () -> Bool
     ) -> LogitechHIDPPDeviceMetadataProvider.ReceiverSlotInfo? {
         let pairingResponse = hidpp10LongRequest(
@@ -2276,11 +2320,21 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
         guard shouldContinue() else {
             return nil
         }
+        // The receiver keeps the paired name itself; see validateBoltSlotIdentity.
+        let nameResponse = readsName ? hidpp10LongRequest(
+            register: LogitechHIDPPDeviceMetadataProvider.Constants.receiverInfoRegister,
+            subregister: UInt8(0x40 + Int(slot) - 1),
+            deadline: deadline,
+            until: shouldContinue
+        ) : nil
+        guard shouldContinue() else {
+            return nil
+        }
 
         return .init(
             slot: slot,
             kind: Self.parseReceiverKind(pairingResponse) ?? 0,
-            name: nil,
+            name: nameResponse.flatMap(Self.parseReceiverName),
             productID: Self.parseReceiverProductID(pairingResponse),
             serialNumber: extendedPairingResponse.flatMap(Self.parseReceiverSerialNumber),
             batteryLevel: nil,
@@ -2302,13 +2356,17 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
         }
 
         var collector = LogitechHIDPPDeviceMetadataProvider.ReceiverConnectionSnapshotCollector(
-            expectedDeviceCount: expectedCount.map(LogitechHIDPPDeviceMetadataProvider.ReceiverDeviceCount.connected)
+            expectedDeviceCount: expectedCount.map(receiverDeviceCount)
         )
         let deadline = Date().addingTimeInterval(0.5)
         while shouldContinue(), Date() < deadline {
-            guard let report = waitForInputReport(timeout: 0.05, matching: { response in
-                LogitechHIDPPDeviceMetadataProvider.parseReceiverConnectionNotification(Array(response)) != nil
-            }, until: shouldContinue) else {
+            guard let report = waitForInputReport(
+                timeout: 0.05,
+                matching: { response in
+                    LogitechHIDPPDeviceMetadataProvider.parseReceiverConnectionNotification(Array(response)) != nil
+                },
+                until: shouldContinue
+            ) else {
                 // No more notifications pending — if we already have enough connected snapshots, exit early
                 if collector.isCompleteAfterQuietWait {
                     break
@@ -2360,7 +2418,8 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
                     shouldContinue: shouldContinue
                 )
                 .flatMap { provider.readReceiverBatteryLevel(using: $0) },
-                hasLiveMetadata: slot.hasLiveMetadata
+                hasLiveMetadata: slot.hasLiveMetadata,
+                hasSlotName: slot.name != nil
             )
         }
 
@@ -2492,12 +2551,16 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
             slot.hasLiveMetadata ? slot.slot : nil
         })
 
+        var incompleteNameSlots = Set<UInt8>()
         let identities = slots.compactMap { slot -> ReceiverLogicalDeviceIdentity? in
             guard let kind = resolveReceiverPointingIdentityKind(
                 snapshotRaw: connectionSnapshots[slot.slot]?.kind,
                 pairingRaw: slot.kind
             ), kind.isPointingDevice else {
                 return nil
+            }
+            if !slot.hasSlotName {
+                incompleteNameSlots.insert(slot.slot)
             }
 
             return ReceiverLogicalDeviceIdentity(
@@ -2519,7 +2582,8 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
             inventoryAvailable: discovery.inventoryAvailable,
             observedSlotKinds: Dictionary(uniqueKeysWithValues: slots.map {
                 ($0.slot, $0.kind)
-            })
+            }),
+            incompleteNameSlots: incompleteNameSlots
         )
     }
 
@@ -3248,7 +3312,11 @@ final class LogitechReceiverChannel: VendorSpecificDeviceContext, HIDPPCancellab
 
         let length = Int(response[5])
         let bytes = Array(response.dropFirst(6).prefix(length))
-        return String(bytes: bytes, encoding: .utf8)
+        // An empty stored name is no name, so callers can fall back.
+        guard let name = String(bytes: bytes, encoding: .utf8), !name.isEmpty else {
+            return nil
+        }
+        return name
     }
 
     private static func parseReceiverKind(_ response: [UInt8]) -> UInt8? {
@@ -4835,7 +4903,9 @@ final class LogitechReprogrammableControlsMonitor {
             ) else {
                 os_log(
                     "Logitech setCidReporting verification failed (read-back error): cid=0x%{public}04X",
-                    log: Self.log, type: .error, controlID
+                    log: Self.log,
+                    type: .error,
+                    controlID
                 )
                 return false
             }
@@ -4843,7 +4913,9 @@ final class LogitechReprogrammableControlsMonitor {
             guard actuallyDiverted == enabled else {
                 os_log(
                     "Logitech setCidReporting verification mismatch: cid=0x%{public}04X wanted=%{public}@ actual=%{public}@",
-                    log: Self.log, type: .error, controlID,
+                    log: Self.log,
+                    type: .error,
+                    controlID,
                     enabled ? "diverted" : "native",
                     actuallyDiverted ? "diverted" : "native"
                 )
@@ -4876,8 +4948,11 @@ final class LogitechReprogrammableControlsMonitor {
 
             os_log(
                 "Logitech setCidReporting retry %{public}d/%{public}d: cid=0x%{public}04X",
-                log: Self.log, type: .info,
-                attempt, maxAttempts, controlID
+                log: Self.log,
+                type: .info,
+                attempt,
+                maxAttempts,
+                controlID
             )
             Thread.sleep(forTimeInterval: retryDelay)
         }
@@ -5051,8 +5126,10 @@ final class LogitechReprogrammableControlsMonitor {
     ) -> Bool {
         guard LogitechHIDPPDeviceMetadataProvider.parseReceiverConnectionNotification(report) == nil,
               report.count >= 4,
-              [LogitechHIDPPDeviceMetadataProvider.Constants.shortReportID,
-               LogitechHIDPPDeviceMetadataProvider.Constants.longReportID].contains(report[0]),
+              [
+                  LogitechHIDPPDeviceMetadataProvider.Constants.shortReportID,
+                  LogitechHIDPPDeviceMetadataProvider.Constants.longReportID
+              ].contains(report[0]),
               deviceIndices.contains(report[1]),
               report[2] == featureIndex,
               report[3] & 0x0F == 0
@@ -5128,8 +5205,10 @@ final class LogitechReprogrammableControlsMonitor {
         )
     }
 
-    private func describeControlFlags(_ flags: LogitechHIDPPDeviceMetadataProvider.ReprogControlsV4
-        .ControlFlags) -> String {
+    private func describeControlFlags(
+        _ flags: LogitechHIDPPDeviceMetadataProvider.ReprogControlsV4
+            .ControlFlags
+    ) -> String {
         var parts = [String]()
         if flags.contains(.mouseButton) {
             parts.append("mse")
@@ -5155,8 +5234,10 @@ final class LogitechReprogrammableControlsMonitor {
         return parts.isEmpty ? "none" : parts.joined(separator: ",")
     }
 
-    private func describeReportingFlags(_ flags: LogitechHIDPPDeviceMetadataProvider.ReprogControlsV4
-        .ReportingFlags) -> String {
+    private func describeReportingFlags(
+        _ flags: LogitechHIDPPDeviceMetadataProvider.ReprogControlsV4
+            .ReportingFlags
+    ) -> String {
         var parts = [String]()
         if flags.contains(.diverted) {
             parts.append("diverted")
@@ -5935,8 +6016,10 @@ final class HIDPPNotificationBuffer {
 private enum HIDPPUnsolicitedNotification {
     static func matches(_ report: [UInt8]) -> Bool {
         guard report.count >= LogitechHIDPPDeviceMetadataProvider.Constants.shortReportLength,
-              [LogitechHIDPPDeviceMetadataProvider.Constants.shortReportID,
-               LogitechHIDPPDeviceMetadataProvider.Constants.longReportID].contains(report[0])
+              [
+                  LogitechHIDPPDeviceMetadataProvider.Constants.shortReportID,
+                  LogitechHIDPPDeviceMetadataProvider.Constants.longReportID
+              ].contains(report[0])
         else {
             return false
         }

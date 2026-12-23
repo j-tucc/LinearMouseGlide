@@ -154,16 +154,22 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         let slots = [slot(slot: 2), slot(slot: 3, name: "Online Mouse")]
         func candidate() -> LogitechHIDPPDeviceMetadataProvider.ReceiverSlotMatchCandidate? {
             provider.receiverSlotCandidate(
-                for: mouseDevice(), slots: slots, connectionSnapshots: snapshots,
-                expectedDeviceCount: .paired(2), inventoryAvailable: true
+                for: mouseDevice(),
+                slots: slots,
+                connectionSnapshots: snapshots,
+                expectedDeviceCount: .paired(2),
+                inventoryAvailable: true
             )
         }
         XCTAssertNil(candidate())
         snapshots[2] = .init(isConnected: false, kind: 0x02)
         XCTAssertEqual(candidate()?.slot, 3)
         XCTAssertEqual(provider.receiverSlotCandidate(
-            for: mouseDevice(), slots: slots, connectionSnapshots: snapshots,
-            expectedDeviceCount: .connected(1), inventoryAvailable: true
+            for: mouseDevice(),
+            slots: slots,
+            connectionSnapshots: snapshots,
+            expectedDeviceCount: .connected(1),
+            inventoryAvailable: true
         )?.slot, 3)
     }
 
@@ -307,11 +313,13 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
 
         XCTAssertNil(provider.receiverSlotCandidate(
             for: device,
-            slots: [slot(
-                slot: 1,
-                kind: ReceiverLogicalDeviceKind.keyboard.rawValue,
-                serialNumber: "ABC123"
-            )],
+            slots: [
+                slot(
+                    slot: 1,
+                    kind: ReceiverLogicalDeviceKind.keyboard.rawValue,
+                    serialNumber: "ABC123"
+                )
+            ],
             connectionSnapshots: [1: .init(isConnected: true, kind: ReceiverLogicalDeviceKind.keyboard.rawValue)],
             expectedDeviceCount: .connected(1),
             inventoryAvailable: true
@@ -830,7 +838,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         let producerFinished = DispatchSemaphore(value: 0)
         let resultLock = NSLock()
         var lateProducerResult: Bool?
-        DispatchQueue.global(qos: .utility)
+        DispatchQueue.global(qos: .userInteractive)
             .async {
                 let result = store.enable(
                     lateProducerBit,
@@ -855,7 +863,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         XCTAssertTrue(admission.begin(ownership: ownership))
         allowReadToReturn.signal()
         XCTAssertEqual(producerFinished.wait(timeout: .now() + 1), .success)
-        XCTAssertEqual(resultLock.withLock { lateProducerResult }, false)
+        XCTAssertFalse(try XCTUnwrap(resultLock.withLock { lateProducerResult }))
 
         XCTAssertTrue(store.restoreOwnedBits(
             for: target,
@@ -885,7 +893,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         let restoreStarted = DispatchSemaphore(value: 0)
         let restoreFinished = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInteractive).async {
             _ = store.enable(
                 ownedBit,
                 for: target,
@@ -901,7 +909,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         }
 
         XCTAssertEqual(writeCommitted.wait(timeout: .now() + 1), .success)
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInteractive).async {
             restoreStarted.signal()
             _ = store.restoreOwnedBits(
                 for: target,
@@ -934,7 +942,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
         let enableFinished = DispatchSemaphore(value: 0)
         let restoreFinished = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInteractive).async {
             _ = store.enable(
                 0x000800,
                 for: target,
@@ -951,7 +959,7 @@ final class LogitechHIDPPDeviceMetadataProviderTests: XCTestCase {
 
         let checkLock = NSLock()
         var continuationChecks = 0
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInteractive).async {
             _ = store.restoreOwnedBits(
                 for: target,
                 read: { 0x000800 },
