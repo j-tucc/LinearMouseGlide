@@ -17,7 +17,10 @@ APP_NAME="LinearMouse Glide.app"
 SOURCE_APP="$HERE/$APP_NAME"
 SOURCE_CONFIG="$HERE/linearmouse.json"
 TARGET_APP="/Applications/$APP_NAME"
-CONFIG_DIR="$HOME/.config/linearmouseglide"
+# The app reads the first of these that exists; new installs use the first.
+CONFIG="$HOME/Library/Application Support/linearmouseglide/linearmouse.json"
+[[ ! -f $CONFIG && -f "$HOME/.config/linearmouseglide/linearmouse.json" ]] &&
+    CONFIG="$HOME/.config/linearmouseglide/linearmouse.json"
 NEW_ID="app.linearmouseglide.LinearMouseGlide"
 DEV_ID="app.linearmouseglide.dev.LinearMouseGlide"
 OLD_IDS=("com.lujjjh.LinearMouse" "com.tinfine.MouseGlide")
@@ -116,8 +119,8 @@ else
 fi
 note "         plus their settings, caches, login items and Accessibility entries"
 note "Install: $TARGET_APP"
-if [[ -f "$CONFIG_DIR/linearmouse.json" && $REPLACE_CONFIG == 0 ]]; then
-    note "Config:  keep the existing ~/.config/linearmouseglide/linearmouse.json"
+if [[ -f $CONFIG && $REPLACE_CONFIG == 0 ]]; then
+    note "Config:  keep the existing ${CONFIG/#$HOME/~}"
 elif [[ -f $SOURCE_CONFIG ]]; then
     note "Config:  install the bundled linearmouse.json"
 fi
@@ -241,13 +244,13 @@ run codesign --verify --deep --strict "$TARGET_APP" || {
 }
 
 if [[ -f $SOURCE_CONFIG ]]; then
-    if [[ -f "$CONFIG_DIR/linearmouse.json" && $REPLACE_CONFIG == 0 ]]; then
+    if [[ -f $CONFIG && $REPLACE_CONFIG == 0 ]]; then
         note "Keeping the existing config"
     else
-        note "Config: ~/.config/linearmouseglide/linearmouse.json"
-        trash "$CONFIG_DIR/linearmouse.json"
-        run mkdir -p "$CONFIG_DIR"
-        run cp "$SOURCE_CONFIG" "$CONFIG_DIR/linearmouse.json"
+        note "Config: ${CONFIG/#$HOME/~}"
+        trash "$CONFIG"
+        run mkdir -p "$(dirname "$CONFIG")"
+        run cp "$SOURCE_CONFIG" "$CONFIG"
     fi
 fi
 
@@ -275,6 +278,15 @@ if [[ $DRY_RUN == 1 ]]; then
     say "Dry run: nothing was changed."
 else
     say "Done. Two things left:"
-    note "1. In Accessibility, turn on LinearMouse Glide (add it with + if it isn't listed)."
+    os_major=$(sw_vers -productVersion | cut -d. -f1)
+    os_minor=$(sw_vers -productVersion | cut -d. -f2)
+    if ((os_major > 27 || (os_major == 27 && ${os_minor:-0} >= 3))); then
+        note "1. In System & App Protection Override, add LinearMouse Glide with +, and choose"
+        note "   Override System Protections when macOS asks. Access to chosen apps only isn't enough."
+    elif ((os_major == 27)); then
+        note "1. In Device Control and Data Access, turn on LinearMouse Glide (add it with + if it isn't listed)."
+    else
+        note "1. In Accessibility, turn on LinearMouse Glide (add it with + if it isn't listed)."
+    fi
     note "2. In LinearMouse Glide's Glide pane, turn on Launch at Login."
 fi

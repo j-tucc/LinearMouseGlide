@@ -22,8 +22,12 @@ mkdir -p "$OUT"
 ditto "$APP" "$OUT/LinearMouse Glide.app"
 cp Tools/Install/install.sh "$OUT/install.sh"
 chmod +x "$OUT/install.sh"
-if [[ -f ~/.config/linearmouseglide/linearmouse.json ]]; then
-    cp ~/.config/linearmouseglide/linearmouse.json "$OUT/linearmouse.json"
-fi
+# In the order the app looks for its config.
+for config in ~/Library/Application\ Support/linearmouseglide/linearmouse.json ~/.config/linearmouseglide/linearmouse.json; do
+    if [[ -f $config ]]; then
+        cp "$config" "$OUT/linearmouse.json"
+        break
+    fi
+done
 ditto -c -k --keepParent "$OUT" "$OUT.zip"
 echo "$OUT.zip"
