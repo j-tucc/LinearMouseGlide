@@ -248,7 +248,9 @@ final class GlideCrashGuard {
         posix_spawn_file_actions_addopen(&actions, 1, guardianLogURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)
 
-        let argv = ["/bin/sh", "-c", script].map { strdup($0) } + [nil]
+        // Typed on its own line: Xcode 26 can't infer it inside the expression.
+        let arguments: [String] = ["/bin/sh", "-c", script]
+        let argv = arguments.map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (argv + envp).forEach { free($0) } }
 
