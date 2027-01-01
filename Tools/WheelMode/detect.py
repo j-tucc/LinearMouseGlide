@@ -14,7 +14,7 @@ from statistics import median_low
 # Revised after each recording of 2026-12-31 (design, test, live), so none of
 # them measures this version. Same rules as LiveDetector in WheelRecorder.swift.
 RUN_GAP = 110        # ms; a longer pause, or a change of direction, ends a stroke.
-                     # Inside notched strokes: 97 at most; between them: 187 at least.
+                     # Inside quick notched strokes: 83 at most; between them: 187 at least.
 SMOOTH_COUNTS = 10   # counts in one stroke. Notched: 8 at most.
 BRISK_GAP = 28       # ms; median gap of a brisk stroke. A free wheel would have kept turning:
                      # the briskest short smooth stroke was 31, most notched ones are under 26.
