@@ -13,7 +13,10 @@ import Foundation
 ///
 /// The whole spin is one scroll gesture, as if fingers stayed on a trackpad.
 /// Reporting the run-down as momentum doesn't work: AppKit then ignores the
-/// deltas and plays its own, much shorter fade.
+/// deltas and plays its own, much shorter fade. Turning around starts another
+/// gesture, which never begins with movement left over from the old direction:
+/// browsers choose what a gesture scrolls by how it begins, so at the end of a
+/// page the whole spin back would be lost.
 struct FlywheelScrollingEngine {
     enum Phase {
         case began, changed, ended
@@ -59,7 +62,7 @@ struct FlywheelScrollingEngine {
     private var remainder = 0.0
     private var lastFrame = 0.0
 
-    private var turnedAround = false
+    private var gestureDirection = 0.0
     private(set) var isGestureOpen = false
 
     var isIdle: Bool {
@@ -76,7 +79,6 @@ struct FlywheelScrollingEngine {
         let newDirection = distance < 0 ? -1.0 : 1.0
         if newDirection != direction || now - (times.last ?? now) > Self.runGap {
             // Keep `position` and `velocity`, so turning around isn't a jerk.
-            turnedAround = !isIdle && newDirection != direction
             direction = newDirection
             times = []
             steps = 0
@@ -130,11 +132,10 @@ struct FlywheelScrollingEngine {
         remainder -= points
 
         var frames: [Frame] = []
-        if turnedAround, isGestureOpen {
+        if isGestureOpen, points * gestureDirection < 0 {
             frames.append(Frame(delta: 0, phase: .ended))
             isGestureOpen = false
         }
-        turnedAround = false
 
         let settled = abs(position - path) < 0.3 && abs(velocity) < 15
         let patience = state == .coasting ? max(Self.liftTime, 2.2 * (stepTime(last: 1) ?? 0)) : Self.liftTime
@@ -145,6 +146,7 @@ struct FlywheelScrollingEngine {
             self = Self()
         } else if points != 0 {
             frames.append(Frame(delta: points, phase: isGestureOpen ? .changed : .began))
+            gestureDirection = points
             isGestureOpen = true
         }
         return frames

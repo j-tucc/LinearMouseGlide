@@ -60,8 +60,16 @@ final class WheelModeDetectorTests: XCTestCase {
         XCTAssertNil(detector.mode)
     }
 
-    func testFollowsTheSwitchBothWays() {
+    func testStoppingTheWheelByHandKeepsFreeSpinning() {
         stroke(40, gap: 0.02)
+        stroke(7, gap: 0.02)
+        stroke(4, gap: 0.02, isForward: false)
+        stroke(1, gap: 0.02)
+        XCTAssertEqual(detector.mode, .freeSpinning)
+    }
+
+    func testFollowsTheSwitchBothWays() {
+        stroke(40, gap: 0.02, pause: 2)
         XCTAssertEqual(detector.mode, .freeSpinning)
         stroke(5, gap: 0.02)
         stroke(5, gap: 0.02)

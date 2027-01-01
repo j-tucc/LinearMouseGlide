@@ -95,6 +95,25 @@ final class FlywheelScrollingEngineTests: XCTestCase {
         }
     }
 
+    func testEveryGestureOnlyMovesOneWay() {
+        // Fast enough that the page is still moving down when the wheel turns.
+        let down = spin(steps: 40, from: 0.01, growth: 1)
+        let up = spin(steps: 40, from: 0.01, growth: 1, at: down.last!.0 + 0.03).map { ($0.0, -$0.1) }
+        let frames = play(down + up).map(\.frame)
+
+        var gestures: [[Double]] = []
+        for frame in frames {
+            if frame.phase == .began {
+                gestures.append([])
+            }
+            gestures[gestures.count - 1].append(frame.delta)
+        }
+        XCTAssertEqual(gestures.count, 2)
+        XCTAssertTrue(gestures[0].allSatisfy { $0 >= 0 })
+        XCTAssertTrue(gestures[1].allSatisfy { $0 <= 0 })
+        XCTAssertLessThan(gestures[1].first ?? 0, 0)
+    }
+
     func testStepsReportedTogetherStayFinite() {
         let frames = play([(0.1, 40), (0.1, 40), (0.1, 40)]).map(\.frame)
 

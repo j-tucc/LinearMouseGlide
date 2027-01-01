@@ -12,7 +12,8 @@ import sys
 from statistics import median_low
 
 # Revised after each recording of 2026-12-31 (design, test, live), so none of
-# them measures this version. Same rules as LiveDetector in WheelRecorder.swift.
+# them measures this version. Same rules as WheelModeDetector.swift in the app;
+# LiveDetector in WheelRecorder.swift is older and lacks LOCK_TIME.
 RUN_GAP = 110        # ms; a longer pause, or a change of direction, ends a stroke.
                      # Inside quick notched strokes: 83 at most; between them: 187 at least.
 SMOOTH_COUNTS = 10   # counts in one stroke. Notched: 8 at most.
@@ -21,11 +22,14 @@ BRISK_GAP = 28       # ms; median gap of a brisk stroke. A free wheel would have
 RELAXED_GAP = 65     # ms; gentler strokes look alike in both modes one by one, but only notched
 RELAXED_COUNTS = range(5, 9)  # ones keep a steady 5-8 counts. Smooth: 2 in a row at most.
 RELAXED_STROKES = 4
+LOCK_TIME = 1500     # ms; after a free spin, a short stroke this soon is a finger stopping or
+                     # turning the wheel, not the lock: two false switches in a back-and-forth session.
 
 
 class Detector:
     def __init__(self, mode="unknown"):
         self.mode, self.stroke, self.sign, self.relaxed = mode, [], 0, 0
+        self.free_at = float("-inf")
 
     def feed(self, t, delta):
         """Takes one wheel count (time in ms, signed delta) and returns the mode."""
@@ -36,10 +40,11 @@ class Detector:
         self.stroke.append(t)
         if len(self.stroke) >= SMOOTH_COUNTS:
             self.mode = "smooth"
+            self.free_at = t
         return self.mode
 
     def _end_stroke(self):
-        count = len(self.stroke)
+        count, start = len(self.stroke), self.stroke[0]
         gaps = [b - a for a, b in zip(self.stroke, self.stroke[1:])]
         self.stroke = []
         if count >= SMOOTH_COUNTS:
@@ -47,7 +52,8 @@ class Detector:
             return
         pace = median_low(gaps) if gaps else float("inf")
         self.relaxed = self.relaxed + 1 if count in RELAXED_COUNTS and pace <= RELAXED_GAP else 0
-        if (count >= 3 and pace <= BRISK_GAP) or self.relaxed >= RELAXED_STROKES:
+        looks_notched = (count >= 3 and pace <= BRISK_GAP) or self.relaxed >= RELAXED_STROKES
+        if looks_notched and start - self.free_at >= LOCK_TIME:
             self.mode = "notched"
 
 
