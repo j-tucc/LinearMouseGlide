@@ -38,12 +38,31 @@ final class GlideState: ObservableObject {
                 self?.objectWillChange.send()
             }
             .store(in: &subscriptions)
+
+        Defaults.publisher(.glideEnabled, options: [])
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &subscriptions)
     }
 }
 
 // MARK: - Global settings
 
 extension GlideState {
+    /// The "Enable Glide" switch. It shows off while no scheme mentions Glide,
+    /// because nothing glides then, and turning it on adds the missing entry.
+    /// An explicit `enabled: false` is left alone; `GlideHealth` points it out.
+    var isOn: Bool {
+        get { Defaults[.glideEnabled] && configurationState.configuration.glideActivation != .unset }
+        set {
+            Defaults[.glideEnabled] = newValue
+            if newValue, configurationState.configuration.glideEnabledForAllMice == nil {
+                updateGlobal { _ in }
+            }
+        }
+    }
+
     private var globalGlide: Glide {
         scheme(forApp: nil).scrolling.glide
     }
