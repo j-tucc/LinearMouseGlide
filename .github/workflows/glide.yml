@@ -1,0 +1,110 @@
+# Tests and builds LinearMouse Glide on every push to mouse-glide, and
+# publishes a release for every tag such as glide-v1.2.3 or glide-v1.2.3-beta.1:
+#
+#   git tag glide-v1.2.3 && git push fork glide-v1.2.3
+#
+# GLIDE_SIGNING_CERTIFICATE holds the release certificate and its key; see
+# Tools/Release/import-certificate.sh.
+name: LinearMouse Glide
+on:
+  push:
+    branches:
+      - mouse-glide
+    tags:
+      - glide-v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: glide-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: make configure test XCODEBUILD_ARGS="CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM="
+
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Choose the version
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#glide-v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=sha-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          fi
+      - name: Import the release certificate
+        env:
+          GLIDE_SIGNING_CERTIFICATE: ${{ secrets.GLIDE_SIGNING_CERTIFICATE }}
+        run: |
+          if [[ -z $GLIDE_SIGNING_CERTIFICATE ]]; then
+            echo "::error::The GLIDE_SIGNING_CERTIFICATE secret is missing."
+            exit 1
+          fi
+          Tools/Release/import-certificate.sh "$RUNNER_TEMP/glide-signing.keychain-db" \
+            <<< "$GLIDE_SIGNING_CERTIFICATE" >> "$GITHUB_ENV"
+      - name: Build
+        run: Tools/Release/build.sh "$VERSION"
+      - name: Check that the packed app starts
+        run: |
+          APP="/Applications/LinearMouse Glide.app"
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "build/release/LinearMouse-Glide-$VERSION.dmg"
+          ditto "$RUNNER_TEMP/dmg/LinearMouse Glide.app" "$APP"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d -r- "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist"
+          open "$APP"
+          sleep 10
+          if ! pgrep -fl "$APP/Contents/MacOS/"; then
+            echo "::error::LinearMouse Glide quit right after starting."
+            cat ~/Library/Logs/DiagnosticReports/LinearMouse* 2> /dev/null | head -100
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LinearMouse-Glide
+          path: build/release/*.dmg
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs:
+      - test
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: LinearMouse-Glide
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          {
+            cat Tools/Release/notes.md
+            if PREVIOUS=$(git describe --tags --abbrev=0 --match 'glide-v*' "$GITHUB_REF_NAME^" 2> /dev/null); then
+              printf '\n## Changes since %s\n\n' "${PREVIOUS#glide-v}"
+              git log --first-parent --format='- %s' "$PREVIOUS..$GITHUB_REF_NAME"
+            fi
+          } > notes.md
+          PRERELEASE=()
+          [[ $GITHUB_REF_NAME == *-v*-* ]] && PRERELEASE=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg --verify-tag \
+            --title "LinearMouse Glide ${GITHUB_REF_NAME#glide-v}" --notes-file notes.md "${PRERELEASE[@]}"
