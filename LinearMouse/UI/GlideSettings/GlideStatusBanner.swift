@@ -41,7 +41,7 @@ struct GlideStatusBanner: View {
                     }
                 }
 
-                if let incident = health.lastIncident, health.status == .active {
+                if let incident = health.lastIncident, [.active, .partlyActive].contains(health.status) {
                     Text(String(
                         format: NSLocalizedString("Last problem: %@ Fixed itself at %@.", comment: ""),
                         incident.reason,
@@ -76,9 +76,9 @@ struct GlideStatusBanner: View {
 
     private var indicatorColor: Color {
         switch health.status {
-        case .active:
+        case .active, .partlyActive:
             return .green
-        case .off:
+        case .off, .offInSettings, .missingFromSettings:
             return .gray
         case .degraded:
             return .orange
@@ -87,9 +87,9 @@ struct GlideStatusBanner: View {
 
     private var title: String {
         switch health.status {
-        case .active:
+        case .active, .partlyActive:
             return NSLocalizedString("Glide is on", comment: "")
-        case .off:
+        case .off, .offInSettings, .missingFromSettings:
             return NSLocalizedString("Glide is off", comment: "")
         case .degraded:
             return NSLocalizedString("Glide is paused", comment: "")
@@ -100,8 +100,20 @@ struct GlideStatusBanner: View {
         switch health.status {
         case .active:
             return NSLocalizedString("Mouse wheel scrolling is being smoothed.", comment: "")
+        case .partlyActive:
+            return NSLocalizedString("Mouse wheel scrolling is smoothed only for some apps or devices.", comment: "")
         case .off:
             return NSLocalizedString("Mouse wheel scrolling is not smoothed.", comment: "")
+        case .offInSettings:
+            return NSLocalizedString(
+                "Nothing is smoothed, because Glide is turned off in your settings file.",
+                comment: ""
+            )
+        case .missingFromSettings:
+            return NSLocalizedString(
+                "Nothing is smoothed, because Glide isn't set up in your settings. Turn on Enable Glide to set it up.",
+                comment: ""
+            )
         case let .degraded(reason):
             return String(
                 format: NSLocalizedString(

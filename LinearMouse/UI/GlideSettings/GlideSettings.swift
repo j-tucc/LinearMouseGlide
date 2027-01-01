@@ -1,12 +1,10 @@
 // MIT License
 // Copyright (c) 2021-2026 LinearMouse
 
-import Defaults
 import LaunchAtLogin
 import SwiftUI
 
 struct GlideSettings: View {
-    @Default(.glideEnabled) var glideEnabled
     @ObservedObject var glide = GlideState.shared
 
     @State private var language = AppLanguage.current
@@ -24,7 +22,7 @@ struct GlideSettings: View {
                     GlideSectionTitle("Launch & Show")
                     GlideCard {
                         GlideRow("Enable Glide", subtitle: "Turn on the functions of the app") {
-                            Toggle("Enable Glide", isOn: $glideEnabled)
+                            Toggle("Enable Glide", isOn: $glide.isOn)
                                 .glideSwitch()
                         }
 
@@ -94,7 +92,7 @@ struct GlideSettings: View {
                             .frame(width: 200)
                         }
                     }
-                    .opacity(glideEnabled ? 1 : 0.5)
+                    .opacity(glide.isOn ? 1 : 0.5)
 
                     Button(action: runInBackground) {
                         Text("Run in the background")

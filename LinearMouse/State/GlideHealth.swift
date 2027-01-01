@@ -27,7 +27,13 @@ final class GlideHealth: ObservableObject {
 
     enum Status: Equatable {
         case active
+        /// Only for some apps, devices or displays.
+        case partlyActive
         case off
+        /// The main switch is on, but the settings have `enabled: false`.
+        case offInSettings
+        /// The main switch is on, but the settings don't mention Glide.
+        case missingFromSettings
         case degraded(String)
     }
 
@@ -52,6 +58,8 @@ final class GlideHealth: ObservableObject {
     private var notifiedPause = false
     private var counters: [String: Int] = [:]
     private var enabled = Defaults[.glideEnabled]
+    private var activation = Configuration.GlideActivation.unset
+    private var subscriptions = Set<AnyCancellable>()
 
     init() {
         Defaults.observe(.glideEnabled, options: []) { [weak self] change in
@@ -62,8 +70,37 @@ final class GlideHealth: ObservableObject {
         }
         .tieToLifetime(of: self)
 
-        DispatchQueue.main.async {
-            self.update()
+        // Also runs the first update, after the settings are loaded at launch.
+        ConfigurationState.shared.$configuration
+            .map(\.glideActivation)
+            .removeDuplicates()
+            .sink { [weak self] activation in
+                self?.activation = activation
+                DispatchQueue.main.async {
+                    self?.update()
+                }
+            }
+            .store(in: &subscriptions)
+    }
+
+    static func status(
+        enabled: Bool,
+        activation: Configuration.GlideActivation,
+        problem: String?
+    ) -> Status {
+        guard enabled else {
+            return .off
+        }
+
+        switch activation {
+        case .unset:
+            return .missingFromSettings
+        case .off:
+            return .offInSettings
+        case .somewhere:
+            return problem.map(Status.degraded) ?? .partlyActive
+        case .everywhere:
+            return problem.map(Status.degraded) ?? .active
         }
     }
 
@@ -128,7 +165,7 @@ final class GlideHealth: ObservableObject {
     private func schedulePauseNotification(for component: Component, reason: String) {
         pendingNotifications[component]?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, problems[component] == reason, enabled else {
+            guard let self, problems[component] == reason, needsAttention else {
                 return
             }
             notifiedPause = true
@@ -150,14 +187,11 @@ final class GlideHealth: ObservableObject {
     }
 
     private func update() {
-        let newStatus: Status
-        if !enabled {
-            newStatus = .off
-        } else if let reason = problems[.tap] ?? problems[.frames] {
-            newStatus = .degraded(reason)
-        } else {
-            newStatus = .active
-        }
+        let newStatus = Self.status(
+            enabled: enabled,
+            activation: activation,
+            problem: problems[.tap] ?? problems[.frames]
+        )
         if status != newStatus {
             status = newStatus
         }
@@ -177,13 +211,27 @@ final class GlideHealth: ObservableObject {
 
     /// Machine-readable state for the parity harness and for troubleshooting.
     private func writeStatusFile() {
+        // Unit tests must not overwrite the status of an app that is running.
+        guard ProcessEnvironment.isRunningApp else {
+            return
+        }
+
         let statusName: String
         var reason: String?
         switch status {
         case .active:
             statusName = "active"
+        case .partlyActive:
+            statusName = "active"
+            reason = "The settings turn Glide on only for some apps or devices."
         case .off:
             statusName = "off"
+        case .offInSettings:
+            statusName = "off"
+            reason = "The settings turn Glide off."
+        case .missingFromSettings:
+            statusName = "off"
+            reason = "The settings don't mention Glide."
         case let .degraded(problem):
             statusName = "degraded"
             reason = problem
