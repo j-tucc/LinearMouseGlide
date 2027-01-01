@@ -58,6 +58,23 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(scheme.logitech.highResolutionWheel))
     }
 
+    func testWindowsPointerAcceleration() throws {
+        let configuration = try Configuration.load(from: #"""
+        {"schemes":[
+          {"pointer":{"windowsAcceleration":true,"windowsPointerSpeed":14}},
+          {"pointer":{"windowsPointerSpeed":25}}
+        ]}
+        """#)
+
+        XCTAssertEqual(configuration.schemes[0].pointer.windowsPointerSpeed, 14)
+        XCTAssertEqual(configuration.schemes[1].pointer.windowsPointerSpeed, 20)
+
+        var merged = configuration.schemes[0]
+        configuration.schemes[1].merge(into: &merged)
+        XCTAssertEqual(merged.pointer.windowsAcceleration, true)
+        XCTAssertEqual(merged.pointer.windowsPointerSpeed, 20)
+    }
+
     func testMatchSchemeWithDeviceCategoryDoesNotMergeDeviceSpecificSchemes() throws {
         var categoryScheme = Scheme(if: [.init(device: DeviceMatcher(category: .mouse))])
         categoryScheme.pointer.disableAcceleration = true

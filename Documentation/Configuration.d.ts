@@ -481,6 +481,23 @@ declare namespace Scheme {
     disableAcceleration?: boolean;
 
     /**
+     * @title Use Windows pointer acceleration
+     * @description If the value is true, the pointer moves like it does on Windows with "Enhance pointer precision" turned on, and acceleration and speed will not take effect. Ignored if disableAcceleration is true. Requires macOS 14 or later.
+     * @default false
+     */
+    windowsAcceleration?: boolean;
+
+    /**
+     * @title Windows pointer speed
+     * @description The mouse pointer speed in Windows Settings. Only takes effect if windowsAcceleration is true.
+     * @asType integer
+     * @minimum 1
+     * @maximum 20
+     * @default 10
+     */
+    windowsPointerSpeed?: number;
+
+    /**
      * @title Redirects to scroll
      * @description If the value is true, pointer movements will be redirected to scroll events.
      * @default false

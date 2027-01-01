@@ -20,6 +20,8 @@ final class PointerSchemeApplicationTests: XCTestCase {
 
     private final class Target: PointerSettingsTarget {
         var supportsLinearPointerScaling = true
+        var supportsWindowsPointerAcceleration = true
+        var usesWindowsPointerAcceleration = false
         var actions = [String]()
         var failingAction: String?
         var readSystemAcceleration: (() -> Double?)?
@@ -39,6 +41,23 @@ final class PointerSchemeApplicationTests: XCTestCase {
 
         func setPointerAcceleration(_ value: Double) -> Bool {
             write("acceleration:\(value)")
+        }
+
+        func setWindowsPointerAcceleration(speed: Int) -> Bool {
+            usesWindowsPointerAcceleration = true
+            return write("windows:\(speed)")
+        }
+
+        func restoreWindowsPointerAcceleration() -> Bool {
+            // Like a device, do nothing unless there is something to restore.
+            guard usesWindowsPointerAcceleration else {
+                return true
+            }
+            guard write("restoreWindows") else {
+                return false
+            }
+            usesWindowsPointerAcceleration = false
+            return true
         }
 
         func restorePointerSpeed() -> Bool {
@@ -254,6 +273,81 @@ final class PointerSchemeApplicationTests: XCTestCase {
         pointer.disableAcceleration = false
         application.apply(pointer, to: target)
         XCTAssertEqual(target.actions, ["linear:false", "speed:0.75", "restoreAcceleration"])
+    }
+
+    func testWindowsAccelerationReplacesSpeedAndAcceleration() {
+        let target = Target()
+        let application = Application()
+        var pointer = Scheme.Pointer()
+        pointer.speed = .value(0.5)
+        pointer.acceleration = .value(2)
+        pointer.windowsAcceleration = true
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["linear:false", "windows:10"])
+
+        target.actions.removeAll()
+        pointer.speed = .value(0.75)
+        pointer.acceleration = .value(3)
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertTrue(target.actions.isEmpty)
+
+        pointer.windowsPointerSpeed = 14
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["windows:14"])
+
+        target.actions.removeAll()
+        pointer.windowsAcceleration = nil
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["restoreWindows", "linear:false", "speed:0.75", "acceleration:3.0"])
+    }
+
+    func testDisabledAccelerationTakesPrecedenceOverWindowsAcceleration() {
+        let target = Target()
+        let application = Application()
+        var pointer = Scheme.Pointer()
+        pointer.windowsAcceleration = true
+        application.apply(pointer, to: target)
+        target.actions.removeAll()
+
+        pointer.disableAcceleration = true
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["restoreWindows", "linear:true", "restoreAcceleration"])
+
+        target.actions.removeAll()
+        pointer.disableAcceleration = false
+        XCTAssertTrue(application.apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["linear:false", "windows:10"])
+    }
+
+    func testWindowsAccelerationIsIgnoredWhereUnsupported() {
+        let target = Target()
+        target.supportsWindowsPointerAcceleration = false
+        var pointer = Scheme.Pointer()
+        pointer.speed = .value(0.5)
+        pointer.windowsAcceleration = true
+        XCTAssertTrue(Application().apply(pointer, to: target))
+        XCTAssertEqual(target.actions, ["linear:false", "speed:0.5", "restoreAcceleration"])
+    }
+
+    func testFailedWindowsAccelerationWritesAreRetried() {
+        for action in ["windows:10", "restoreWindows"] {
+            let target = Target()
+            let application = Application()
+            var pointer = Scheme.Pointer()
+            if action == "restoreWindows" {
+                target.usesWindowsPointerAcceleration = true
+            } else {
+                pointer.windowsAcceleration = true
+            }
+            target.failingAction = action
+            XCTAssertFalse(application.apply(pointer, to: target))
+            XCTAssertNil(application.state.snapshot)
+
+            target.failingAction = nil
+            target.actions.removeAll()
+            XCTAssertTrue(application.apply(pointer, to: target))
+            XCTAssertTrue(target.actions.contains(action))
+        }
     }
 
     func testInvalidationReappliesSettingsAndDevicesHaveIndependentCaches() {

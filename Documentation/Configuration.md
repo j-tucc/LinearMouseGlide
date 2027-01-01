@@ -1062,6 +1062,37 @@ Example usage:
 
 ## Pointer settings
 
+### Windows pointer acceleration
+
+Set `windowsAcceleration` to `true` to move the pointer like Windows does with "Enhance pointer precision" turned on. `windowsPointerSpeed` is the mouse pointer speed from Windows Settings, from 1 to 20. The default is 10, the middle of the slider in the classic Mouse Properties window.
+
+```json
+{
+  "schemes": [
+    {
+      "if": {
+        "device": {
+          "category": "mouse"
+        }
+      },
+      "pointer": {
+        "windowsAcceleration": true,
+        "windowsPointerSpeed": 10
+      }
+    }
+  ]
+}
+```
+
+While it is on, `acceleration` and `speed` have no effect. `disableAcceleration` takes precedence over it. It requires macOS 14 or later.
+
+To get the same movement on both computers:
+
+- Use the mouse at the same DPI and polling rate. Windows accelerates each report of the mouse on its own, so both change the result.
+- Use displays that look equally large. Movement is the same in points, so a display that "looks like" 2560 × 1440 on the Mac matches a 4K display at 150% on Windows.
+
+Horizontal and vertical movement follows the curve exactly. macOS measures the speed of diagonal movement slightly lower than Windows does, so the pointer can travel up to about 10% less diagonally.
+
 ### Redirects to scroll
 
 The `redirectsToScroll` property allows you to redirect pointer movements to scroll events. This is useful for scenarios where you want mouse movements to control scrolling instead of cursor positioning.

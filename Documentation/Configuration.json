@@ -1510,6 +1510,20 @@
           "maximum": 1,
           "minimum": 0,
           "title": "Pointer speed"
+        },
+        "windowsAcceleration": {
+          "default": false,
+          "description": "If the value is true, the pointer moves like it does on Windows with \"Enhance pointer precision\" turned on, and acceleration and speed will not take effect. Ignored if disableAcceleration is true. Requires macOS 14 or later.",
+          "title": "Use Windows pointer acceleration",
+          "type": "boolean"
+        },
+        "windowsPointerSpeed": {
+          "default": 10,
+          "description": "The mouse pointer speed in Windows Settings. Only takes effect if windowsAcceleration is true.",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Windows pointer speed",
+          "type": "integer"
         }
       },
       "type": "object"

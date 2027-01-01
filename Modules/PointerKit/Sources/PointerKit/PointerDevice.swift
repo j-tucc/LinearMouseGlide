@@ -485,6 +485,84 @@ public extension PointerDevice {
     }
 }
 
+// MARK: Pointer acceleration table
+
+public extension PointerDevice {
+    private static let accelerationTableKey = "HIDPointerAccelerationTable"
+    private static let accelerationAlgorithmKey = "HIDPointerAccelerationAlgorithm"
+    private static let reportRateKey = "HIDPointerReportRate"
+
+    private enum AccelerationAlgorithm {
+        static let table = 0
+        static let automatic = 2
+    }
+
+    /// Whether a custom acceleration table is in use. It outlives this process
+    /// and stays until it is restored or the device is disconnected.
+    var usesPointerAccelerationTable: Bool {
+        getDynamicProperty(Self.accelerationAlgorithmKey) == AccelerationAlgorithm.table
+    }
+
+    /// Replaces the acceleration curve of the device.
+    ///
+    /// Pointer resolution and acceleration have no effect until
+    /// `restorePointerAccelerationTable()` is called, and have to be set again
+    /// afterwards.
+    @available(macOS 14.0, *)
+    func setPointerAccelerationTable(_ table: PointerAccelerationTable) -> Bool {
+        // A report rate makes macOS scale movement by time before looking it up.
+        if let reportRate = getDynamicProperty(Self.reportRateKey) as Int?, reportRate != 0 {
+            guard setDynamicProperty(0, forKey: Self.reportRateKey) else {
+                return false
+            }
+        }
+
+        // macOS rebuilds the curve when the algorithm is set, so it goes last.
+        return setDynamicProperty(table.data, forKey: Self.accelerationTableKey)
+            && setPointerResolution(PointerAccelerationTable.resolution)
+            && setPointerAcceleration(1)
+            && setDynamicProperty(AccelerationAlgorithm.table, forKey: Self.accelerationAlgorithmKey)
+    }
+
+    /// Goes back to the acceleration curve the device came with.
+    @discardableResult
+    func restorePointerAccelerationTable() -> Bool {
+        guard usesPointerAccelerationTable else {
+            return true
+        }
+
+        if let reportRate = driverProperty(Self.reportRateKey) as Int? {
+            guard setDynamicProperty(reportRate, forKey: Self.reportRateKey) else {
+                return false
+            }
+        }
+
+        let table = driverProperty(Self.accelerationTableKey) ?? PointerAccelerationTable.systemFallback.data
+        return setDynamicProperty(table, forKey: Self.accelerationTableKey)
+            && setDynamicProperty(
+                driverProperty(Self.accelerationAlgorithmKey) ?? AccelerationAlgorithm.automatic,
+                forKey: Self.accelerationAlgorithmKey
+            )
+    }
+
+    /// Reads a property as published by the driver, regardless of what clients
+    /// have set since.
+    private func driverProperty<T>(_ key: String) -> T? {
+        guard let registryID else {
+            return nil
+        }
+
+        let service = IOServiceGetMatchingService(mach_port_t(MACH_PORT_NULL), IORegistryEntryIDMatching(registryID))
+        guard service != IO_OBJECT_NULL else {
+            return nil
+        }
+        defer { IOObjectRelease(service) }
+
+        return IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? T
+    }
+}
+
 // MARK: Observe input events
 
 extension PointerDevice {

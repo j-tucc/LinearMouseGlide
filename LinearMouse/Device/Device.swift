@@ -725,6 +725,40 @@ extension Device {
         return device.setUseLinearScalingMouseAcceleration(value ? 1 : 0)
     }
 
+    /// Earlier versions of macOS cannot be told to use a custom acceleration table.
+    static var supportsWindowsPointerAcceleration: Bool {
+        if #available(macOS 14.0, *) {
+            return true
+        }
+        return false
+    }
+
+    var supportsWindowsPointerAcceleration: Bool {
+        Self.supportsWindowsPointerAcceleration
+    }
+
+    func setWindowsPointerAcceleration(speed: Int) -> Bool {
+        guard #available(macOS 14.0, *) else {
+            return false
+        }
+        os_log(
+            "Use Windows pointer acceleration for device: %{public}@: speed=%{public}d",
+            log: Self.log,
+            type: .info,
+            String(describing: self),
+            speed
+        )
+        return device.setPointerAccelerationTable(
+            PointerAccelerationTable(curve: WindowsPointerAcceleration.curve(speed: speed))
+        )
+    }
+
+    /// Also cleans up after a previous process that could not restore the device.
+    @discardableResult
+    func restoreWindowsPointerAcceleration() -> Bool {
+        device.restorePointerAccelerationTable()
+    }
+
     private static let pointerSpeedRange = 1.0 / 1200 ... 1.0 / 40
 
     static func pointerSpeed(fromPointerResolution pointerResolution: Double)
@@ -791,6 +825,7 @@ extension Device {
     /// Restore only software pointer properties. UI-level pointer-speed reset
     /// must not cancel hardware work that remains configured for the device.
     func restorePointerAccelerationAndPointerSpeed() {
+        restoreWindowsPointerAcceleration()
         restorePointerSpeed()
         restorePointerAcceleration()
         pointerSchemeState.invalidate()

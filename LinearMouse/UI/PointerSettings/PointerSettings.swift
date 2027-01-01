@@ -23,80 +23,14 @@ struct PointerSettings: View {
                     }
 
                     if !state.pointerDisableAcceleration {
-                        HStack(alignment: .firstTextBaseline) {
-                            Slider(
-                                value: $state.pointerAcceleration,
-                                in: 0.0 ... 40.0
-                            ) {
-                                labelWithDescription {
-                                    Text("Pointer acceleration")
-                                    Text(verbatim: "(0–40)")
-                                }
-                            }
-                            TextField(
-                                String(""),
-                                value: $state.pointerAcceleration,
-                                formatter: state.pointerAccelerationFormatter
-                            )
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 80)
+                        if Device.supportsWindowsPointerAcceleration {
+                            pointerWindowsAccelerationToggle
                         }
 
-                        HStack(alignment: .firstTextBaseline) {
-                            Slider(
-                                value: $state.pointerSpeed,
-                                in: 0.0 ... 1.0
-                            ) {
-                                labelWithDescription {
-                                    HStack(spacing: 4) {
-                                        Text("Pointer speed")
-
-                                        if state.showsPointerSpeedLimitationNotice {
-                                            Button {
-                                                isPointerSpeedLimitationPopoverPresented.toggle()
-                                            } label: {
-                                                Text(verbatim: "⚠︎")
-                                                    .foregroundColor(.orange)
-                                            }
-                                            .buttonStyle(PlainButtonStyle())
-                                            .popover(
-                                                isPresented: $isPointerSpeedLimitationPopoverPresented,
-                                                arrowEdge: .top
-                                            ) {
-                                                VStack(alignment: .leading, spacing: 10) {
-                                                    Text(
-                                                        "Due to system limitations, this device may not support adjusting Pointer Speed on newer versions of macOS."
-                                                    )
-                                                    .fixedSize(horizontal: false, vertical: true)
-
-                                                    HyperLink(
-                                                        URL(
-                                                            string: "https://go.linearmouse.app/pointer-speed-limitations"
-                                                        )!
-                                                    ) {
-                                                        Text("Learn more")
-                                                    }
-                                                }
-                                                .padding()
-                                                .frame(width: 280, alignment: .leading)
-                                            }
-                                        }
-                                    }
-
-                                    Text(verbatim: "(0–1)")
-                                }
-                            }
-                            TextField(
-                                String(""),
-                                value: $state.pointerSpeed,
-                                formatter: state.pointerSpeedFormatter
-                            )
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 80)
+                        if state.pointerWindowsAcceleration {
+                            pointerWindowsSpeedControl
+                        } else {
+                            pointerAccelerationAndSpeedControls
                         }
 
                         if state.showsPointerHardwareDPIControl {
@@ -183,6 +117,124 @@ struct PointerSettings: View {
 
     private func revertPointerSpeed() {
         state.revertPointerSpeed()
+    }
+
+    private var pointerWindowsAccelerationToggle: some View {
+        Toggle(isOn: $state.pointerWindowsAcceleration.animation()) {
+            withDescription {
+                Text("Use Windows pointer acceleration")
+                Text("Move the pointer like Windows does with “Enhance pointer precision” turned on.")
+            }
+        }
+    }
+
+    private var pointerWindowsSpeedControl: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Slider(
+                    value: $state.pointerWindowsSpeed,
+                    in: PointerSettingsState.pointerWindowsSpeedRange
+                ) {
+                    labelWithDescription {
+                        Text("Windows pointer speed")
+                        Text(verbatim: "(1–20)")
+                    }
+                }
+                TextField(
+                    String(""),
+                    value: $state.pointerWindowsSpeed,
+                    formatter: state.pointerWindowsSpeedFormatter
+                )
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+            }
+
+            Text(
+                "Enter the mouse pointer speed from Windows Settings. To get the same movement, use the mouse at the same DPI and polling rate on both computers."
+            )
+            .settingsDescriptionStyle()
+        }
+    }
+
+    @ViewBuilder
+    private var pointerAccelerationAndSpeedControls: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Slider(
+                value: $state.pointerAcceleration,
+                in: 0.0 ... 40.0
+            ) {
+                labelWithDescription {
+                    Text("Pointer acceleration")
+                    Text(verbatim: "(0–40)")
+                }
+            }
+            TextField(
+                String(""),
+                value: $state.pointerAcceleration,
+                formatter: state.pointerAccelerationFormatter
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+        }
+
+        HStack(alignment: .firstTextBaseline) {
+            Slider(
+                value: $state.pointerSpeed,
+                in: 0.0 ... 1.0
+            ) {
+                labelWithDescription {
+                    HStack(spacing: 4) {
+                        Text("Pointer speed")
+
+                        if state.showsPointerSpeedLimitationNotice {
+                            Button {
+                                isPointerSpeedLimitationPopoverPresented.toggle()
+                            } label: {
+                                Text(verbatim: "⚠︎")
+                                    .foregroundColor(.orange)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .popover(
+                                isPresented: $isPointerSpeedLimitationPopoverPresented,
+                                arrowEdge: .top
+                            ) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(
+                                        "Due to system limitations, this device may not support adjusting Pointer Speed on newer versions of macOS."
+                                    )
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                    HyperLink(
+                                        URL(
+                                            string: "https://go.linearmouse.app/pointer-speed-limitations"
+                                        )!
+                                    ) {
+                                        Text("Learn more")
+                                    }
+                                }
+                                .padding()
+                                .frame(width: 280, alignment: .leading)
+                            }
+                        }
+                    }
+
+                    Text(verbatim: "(0–1)")
+                }
+            }
+            TextField(
+                String(""),
+                value: $state.pointerSpeed,
+                formatter: state.pointerSpeedFormatter
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 80)
+        }
     }
 
     private var pointerRedirectsToScrollControl: some View {

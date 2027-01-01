@@ -175,6 +175,33 @@ extension PointerSettingsState {
         }
     }
 
+    static let pointerWindowsSpeedRange =
+        Double(WindowsPointerAcceleration.speedRange.lowerBound) ...
+        Double(WindowsPointerAcceleration.speedRange.upperBound)
+
+    var pointerWindowsAcceleration: Bool {
+        get {
+            Device.supportsWindowsPointerAcceleration && mergedScheme.pointer.windowsAcceleration ?? false
+        }
+        set {
+            scheme.pointer.windowsAcceleration = newValue
+        }
+    }
+
+    var pointerWindowsSpeed: Double {
+        get {
+            Double(mergedScheme.pointer.windowsPointerSpeed ?? WindowsPointerAcceleration.defaultSpeed)
+        }
+        set {
+            let speed = Int(newValue.rounded())
+            guard speed != Int(pointerWindowsSpeed) else {
+                return
+            }
+
+            scheme.pointer.windowsPointerSpeed = speed
+        }
+    }
+
     var pointerRedirectsToScroll: Bool {
         mergedScheme.pointer.redirectsToScroll ?? false
     }
@@ -432,6 +459,13 @@ extension PointerSettingsState {
         return formatter
     }
 
+    var pointerWindowsSpeedFormatter: NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = NumberFormatter.Style.none
+        formatter.allowsFloats = false
+        return formatter
+    }
+
     var pointerDPIFormatter: NumberFormatter {
         let formatter = NumberFormatter()
         formatter.numberStyle = NumberFormatter.Style.none
@@ -622,6 +656,10 @@ extension PointerSettingsState {
         let device = scheme.firstMatchedDevice
 
         device?.restorePointerAccelerationAndPointerSpeed()
+
+        if pointerWindowsAcceleration {
+            scheme.pointer.windowsAcceleration = false
+        }
 
         Scheme(
             pointer: Scheme.Pointer(

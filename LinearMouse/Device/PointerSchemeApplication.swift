@@ -5,11 +5,14 @@ import Foundation
 
 protocol PointerSettingsTarget: AnyObject {
     var supportsLinearPointerScaling: Bool { get }
+    var supportsWindowsPointerAcceleration: Bool { get }
     func setDisablePointerAcceleration(_ value: Bool) -> Bool
     func setPointerAcceleration(_ value: Double) -> Bool
     func setPointerSpeed(_ value: Double) -> Bool
+    func setWindowsPointerAcceleration(speed: Int) -> Bool
     func restorePointerAcceleration() -> Bool
     func restorePointerSpeed() -> Bool
+    func restoreWindowsPointerAcceleration() -> Bool
 }
 
 extension Device: PointerSettingsTarget {}
@@ -42,6 +45,7 @@ final class PointerSchemeApplicationState {
             scheme.pointer.acceleration = nil
         }
         scheme.pointer.disableAcceleration = scheme.pointer.disableAcceleration ?? false
+        scheme.pointer.windowsAcceleration = scheme.pointer.windowsAcceleration ?? false
         return scheme
     }
 
@@ -55,11 +59,29 @@ enum PointerSchemeApplier {
     static func apply(_ diff: SchemeDiff, to device: PointerSettingsTarget) -> Bool {
         let pointer = diff.current.pointer
         let disabled = pointer.disableAcceleration == true
-        let modeChanged = diff.changed(\.pointer.disableAcceleration)
+        let modeChanged = diff.changed(\.pointer.disableAcceleration) || diff.changed(\.pointer.windowsAcceleration)
+        let usesWindowsAcceleration = !disabled
+            && pointer.windowsAcceleration == true
+            && device.supportsWindowsPointerAcceleration
+        if modeChanged, !usesWindowsAcceleration {
+            guard device.restoreWindowsPointerAcceleration() else {
+                return false
+            }
+        }
+
         if device.supportsLinearPointerScaling, modeChanged {
             guard device.setDisablePointerAcceleration(disabled) else {
                 return false
             }
+        }
+
+        if usesWindowsAcceleration {
+            guard modeChanged || diff.changed(\.pointer.windowsPointerSpeed) else {
+                return true
+            }
+            return device.setWindowsPointerAcceleration(
+                speed: pointer.windowsPointerSpeed ?? WindowsPointerAcceleration.defaultSpeed
+            )
         }
 
         // Speed changes while disabled are recorded but not applied. Apply speed

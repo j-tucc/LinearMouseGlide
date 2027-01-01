@@ -42,6 +42,13 @@ extension Scheme {
         }
     }
 
+    struct WindowsPointerSpeed: Equatable, ClampRange {
+        typealias Value = Int
+        typealias RangeValue = Int
+
+        static let range = WindowsPointerAcceleration.speedRange
+    }
+
     struct Pointer: Codable, Equatable, ImplicitInitable {
         @Clamp<Acceleration> var acceleration: Unsettable<Decimal>?
 
@@ -53,6 +60,14 @@ extension Scheme {
         var focusFollowsMouse: Bool?
 
         var disableAcceleration: Bool?
+
+        /// Replaces `acceleration` and `speed` with the pointer acceleration of
+        /// Windows. `disableAcceleration` takes precedence.
+        var windowsAcceleration: Bool?
+
+        /// "Mouse pointer speed" in Windows Settings. Requires `windowsAcceleration`.
+        @Clamp<WindowsPointerSpeed> var windowsPointerSpeed: Int?
+
         var redirectsToScroll: Bool?
         /// When set, pointer movement is redirected to scrolling only while
         /// this trigger is held. Requires `redirectsToScroll`.
@@ -80,6 +95,14 @@ extension Scheme.Pointer {
 
         if let disableAcceleration {
             pointer.disableAcceleration = disableAcceleration
+        }
+
+        if let windowsAcceleration {
+            pointer.windowsAcceleration = windowsAcceleration
+        }
+
+        if let windowsPointerSpeed {
+            pointer.windowsPointerSpeed = windowsPointerSpeed
         }
 
         if let redirectsToScroll {
