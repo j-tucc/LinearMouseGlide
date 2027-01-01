@@ -11,19 +11,21 @@ import json
 import sys
 from statistics import median_low
 
-# Chosen on the 2026-12-31 "design" recording, then revised after the partial
-# "test" recording of the same day, so neither of them measures this version.
-RUN_GAP = 110      # ms; a longer pause, or a change of direction, ends a stroke.
-                   # Inside notched strokes: 83 at most; between them: 187 at least.
-SMOOTH_COUNTS = 12 # counts in one stroke. Notched: 8 at most; smooth: 17 at least.
-QUICK_GAP = 65     # ms; median gap of a quick stroke. Notched reading: 49 at most; slow,
-                   # short smooth strokes: 88 at least. Slower ones look alike in both modes.
-NOTCHED_STROKES = 2  # quick, short strokes in a row
+# Revised after each recording of 2026-12-31 (design, test, live), so none of
+# them measures this version. Same rules as LiveDetector in WheelRecorder.swift.
+RUN_GAP = 110        # ms; a longer pause, or a change of direction, ends a stroke.
+                     # Inside notched strokes: 97 at most; between them: 187 at least.
+SMOOTH_COUNTS = 10   # counts in one stroke. Notched: 8 at most.
+BRISK_GAP = 28       # ms; median gap of a brisk stroke. A free wheel would have kept turning:
+                     # the briskest short smooth stroke was 31, most notched ones are under 26.
+RELAXED_GAP = 65     # ms; gentler strokes look alike in both modes one by one, but only notched
+RELAXED_COUNTS = range(5, 9)  # ones keep a steady 5-8 counts. Smooth: 2 in a row at most.
+RELAXED_STROKES = 4
 
 
 class Detector:
     def __init__(self, mode="unknown"):
-        self.mode, self.stroke, self.sign, self.short = mode, [], 0, 0
+        self.mode, self.stroke, self.sign, self.relaxed = mode, [], 0, 0
 
     def feed(self, t, delta):
         """Takes one wheel count (time in ms, signed delta) and returns the mode."""
@@ -33,16 +35,20 @@ class Detector:
         self.sign = sign
         self.stroke.append(t)
         if len(self.stroke) >= SMOOTH_COUNTS:
-            self.mode, self.short = "smooth", 0
+            self.mode = "smooth"
         return self.mode
 
     def _end_stroke(self):
+        count = len(self.stroke)
         gaps = [b - a for a, b in zip(self.stroke, self.stroke[1:])]
-        if 3 <= len(self.stroke) < SMOOTH_COUNTS and median_low(gaps) <= QUICK_GAP:
-            self.short += 1
-            if self.short >= NOTCHED_STROKES:
-                self.mode = "notched"
         self.stroke = []
+        if count >= SMOOTH_COUNTS:
+            self.relaxed = 0
+            return
+        pace = median_low(gaps) if gaps else float("inf")
+        self.relaxed = self.relaxed + 1 if count in RELAXED_COUNTS and pace <= RELAXED_GAP else 0
+        if (count >= 3 and pace <= BRISK_GAP) or self.relaxed >= RELAXED_STROKES:
+            self.mode = "notched"
 
 
 def segments(path):

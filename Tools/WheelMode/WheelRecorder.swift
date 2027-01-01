@@ -523,17 +523,21 @@ final class Watcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 // MARK: - Live detection
 
-/// Tuned for speed: the fastest settings that made no false switch on the
-/// 2026-12-31 recordings. See detect.py for the more careful version.
+/// The same rules as detect.py, which explains the numbers, plus a timer so a
+/// pause counts as soon as it is long enough.
 struct LiveDetector {
-    static let strokeGap = 110.0 // ms without a count, or a change of direction, ends a stroke
-    static let smoothCounts = 10 // notched strokes had 8 at most, real smooth scrolls 17 at least
-    static let quickGap = 65.0 // ms; slower strokes look alike in both modes
+    static let strokeGap = 110.0
+    static let smoothCounts = 10
+    static let briskGap = 28.0
+    static let relaxedGap = 65.0
+    static let relaxedCounts = 5 ... 8
+    static let relaxedStrokes = 4
 
     private(set) var mode: WheelMode?
     private(set) var reason = ""
     private(set) var stroke: [Double] = []
     private var down = false
+    private var relaxed = 0
 
     /// Takes one wheel count. Returns true when the verdict changed.
     mutating func feed(_ ms: Double, _ delta: Int) -> Bool {
@@ -561,6 +565,7 @@ struct LiveDetector {
         self.mode = mode
         reason = "you corrected it"
         stroke = []
+        relaxed = 0
     }
 
     private mutating func endStroke() -> Bool {
@@ -568,13 +573,19 @@ struct LiveDetector {
         let gaps = zip(stroke, stroke.dropFirst()).map { $1 - $0 }.sorted()
         stroke = []
         guard count < Self.smoothCounts else {
+            relaxed = 0
             return false
         }
-        guard count >= 3, gaps[(gaps.count - 1) / 2] <= Self.quickGap else {
-            reason = "too slow or short to tell, keeping the last answer"
-            return false
+        let pace = gaps.isEmpty ? .infinity : gaps[(gaps.count - 1) / 2]
+        relaxed = Self.relaxedCounts.contains(count) && pace <= Self.relaxedGap ? relaxed + 1 : 0
+        if count >= 3, pace <= Self.briskGap {
+            return decide(.notched, "stopped dead after a brisk stroke of \(count) steps")
         }
-        return decide(.notched, "stopped after a quick stroke of \(count) steps")
+        if relaxed >= Self.relaxedStrokes {
+            return decide(.notched, "\(relaxed) even, short strokes in a row")
+        }
+        reason = "too gentle to tell, keeping the last answer"
+        return false
     }
 
     private mutating func decide(_ new: WheelMode, _ why: String) -> Bool {
