@@ -144,6 +144,17 @@ final class GlideActivationTests: XCTestCase {
         XCTAssertFalse(glides(inApp: Self.app))
     }
 
+    func testChoosingAFreeSpinModeAddsTheMissingEntry() {
+        use([scheme(app: Self.app, .init(enabled: false))])
+
+        GlideState.shared.freeSpin = .automatic
+
+        XCTAssertTrue(GlideState.shared.isOn)
+        XCTAssertEqual(configuration.glideActivation, .everywhere)
+        XCTAssertEqual(GlideState.shared.freeSpin, .automatic)
+        XCTAssertFalse(glides(inApp: Self.app))
+    }
+
     func testTurningOnKeepsAnExplicitOff() {
         for schemes in [
             [scheme(.init(enabled: false))],
