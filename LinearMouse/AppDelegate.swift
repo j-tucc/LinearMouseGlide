@@ -78,6 +78,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         _ = GlideHealth.shared
 
         guard AccessibilityPermission.enabled else {
+            // The app restarts itself once permission is granted.
+            GlideHealth.shared.report(
+                .permission,
+                problem: NSLocalizedString("LinearMouse Glide needs permission to control your mouse.", comment: "")
+            )
             AccessibilityPermissionWindow.shared.show()
             return
         }

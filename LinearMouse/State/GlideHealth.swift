@@ -21,6 +21,7 @@ final class GlideHealth: ObservableObject {
     static let notifyDelay: TimeInterval = 3
 
     enum Component: String {
+        case permission
         case frames
         case tap
     }
@@ -86,10 +87,17 @@ final class GlideHealth: ObservableObject {
     static func status(
         enabled: Bool,
         activation: Configuration.GlideActivation,
+        permissionProblem: String? = nil,
         problem: String?
     ) -> Status {
         guard enabled else {
             return .off
+        }
+
+        // Without permission the app stops before it loads the settings, so
+        // `activation` doesn't say anything yet.
+        if let permissionProblem {
+            return .degraded(permissionProblem)
         }
 
         switch activation {
@@ -142,7 +150,10 @@ final class GlideHealth: ObservableObject {
         problems[component] = problem
         if let problem {
             os_log("Glide %{public}@ problem: %{public}@", log: Self.log, type: .error, component.rawValue, problem)
-            schedulePauseNotification(for: component, reason: problem)
+            // Without permission the setup window is already on screen.
+            if component != .permission {
+                schedulePauseNotification(for: component, reason: problem)
+            }
         } else if let previous {
             os_log("Glide %{public}@ recovered from: %{public}@", log: Self.log, type: .info, component.rawValue, previous)
             pendingNotifications.removeValue(forKey: component)?.cancel()
@@ -190,6 +201,7 @@ final class GlideHealth: ObservableObject {
         let newStatus = Self.status(
             enabled: enabled,
             activation: activation,
+            permissionProblem: problems[.permission],
             problem: problems[.tap] ?? problems[.frames]
         )
         if status != newStatus {

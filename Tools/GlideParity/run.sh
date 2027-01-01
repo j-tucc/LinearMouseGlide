@@ -27,6 +27,20 @@ quit_all() {
     sleep 2
 }
 
+# Starts the Debug build and waits until it is really handling scrolls; it has
+# its own Accessibility entry, separate from the installed app's.
+open_new() {
+    open "$NEW_APP"
+    sleep 4
+    local health="$HOME/Library/Application Support/LinearMouseGlide/health.json"
+    if ! grep -q '"status" : "active"' "$health"; then
+        echo "The test build isn't ready: $(sed -n 's/.*"reason" : "\(.*\)",*/\1/p' "$health")"
+        echo "Turn on LinearMouse Glide in the settings pane its window opens. Waiting..."
+        until grep -q '"status" : "active"' "$health"; do sleep 1; done
+        sleep 4
+    fi
+}
+
 case $1 in
 old)
     quit_all
@@ -35,7 +49,7 @@ old)
     ;;
 new)
     quit_all
-    open "$NEW_APP"
+    open_new
     ;;
 again)
     # Record the already running stack again, keeping its last active device.
@@ -46,8 +60,7 @@ compare)
     ;;
 faults)
     quit_all
-    open "$NEW_APP"
-    sleep 4
+    open_new
     exec "$HARNESS" faults
     ;;
 *)
