@@ -9,12 +9,15 @@ quick counts and then a pause. A free wheel keeps turning.
 """
 import json
 import sys
+from statistics import median_low
 
-# Chosen on the "design" recording only.
+# Chosen on the 2026-12-31 "design" recording, then revised after the partial
+# "test" recording of the same day, so neither of them measures this version.
 RUN_GAP = 110      # ms; a longer pause, or a change of direction, ends a stroke.
-                   # Inside quick notched strokes: 63 at most; between them: 187 at least.
-SMOOTH_COUNTS = 12 # counts in one stroke. Notched: 8 at most; smooth: 20 at least.
-QUICK_GAP = 40     # ms; median gap of a quick stroke. Slow strokes look alike in both modes.
+                   # Inside notched strokes: 83 at most; between them: 187 at least.
+SMOOTH_COUNTS = 12 # counts in one stroke. Notched: 8 at most; smooth: 17 at least.
+QUICK_GAP = 65     # ms; median gap of a quick stroke. Notched reading: 49 at most; slow,
+                   # short smooth strokes: 88 at least. Slower ones look alike in both modes.
 NOTCHED_STROKES = 2  # quick, short strokes in a row
 
 
@@ -34,8 +37,8 @@ class Detector:
         return self.mode
 
     def _end_stroke(self):
-        gaps = sorted(b - a for a, b in zip(self.stroke, self.stroke[1:]))
-        if 3 <= len(self.stroke) < SMOOTH_COUNTS and gaps[len(gaps) // 2] <= QUICK_GAP:
+        gaps = [b - a for a, b in zip(self.stroke, self.stroke[1:])]
+        if 3 <= len(self.stroke) < SMOOTH_COUNTS and median_low(gaps) <= QUICK_GAP:
             self.short += 1
             if self.short >= NOTCHED_STROKES:
                 self.mode = "notched"
@@ -55,7 +58,7 @@ def segments(path):
             kind = record.get("kind")
         elif record["k"] == "r" and record.get("wheel"):
             # Two counts can share one report.
-            counts += [(kind, record["t"], record["wheel"])]
+            counts += [(f"{kind} {record['i']}", record["t"], record["wheel"])]
 
 
 def score(path):

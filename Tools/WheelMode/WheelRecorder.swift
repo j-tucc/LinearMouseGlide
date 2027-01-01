@@ -5,6 +5,7 @@
 //
 //   wheel-recorder probe [seconds]           which interfaces open, and how many reports each sends
 //   wheel-recorder record <script> <out>     guided, labelled recording (see `scripts` below)
+//   wheel-recorder watch <out>               small panel to label the mode during normal use
 //
 // It answers whether a mouse whose wheel can be switched between notched and
 // free-spinning says so over HID, and records the wheel input to compare.
@@ -433,6 +434,91 @@ final class Guide: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
+// MARK: - Panel for normal use
+
+/// Floats in a corner without taking focus. The user works as usual and clicks
+/// the matching half whenever they press the wheel-mode button.
+final class Watcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let log: Log
+    private let listener: HIDListener
+    private let tap: ScrollTap
+    private var panel: NSPanel!
+    private let modes = NSSegmentedControl(
+        labels: ["Notched", "Smooth"], trackingMode: .selectOne, target: nil, action: nil
+    )
+    private let status = NSTextField(labelWithString: "Click the mode your wheel is in now")
+    private var counts = 0
+    private var switches = -1
+
+    init(log: Log) {
+        self.log = log
+        listener = HIDListener(log: log)
+        tap = ScrollTap(log: log)
+    }
+
+    func applicationDidFinishLaunching(_: Notification) {
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 92),
+            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false
+        )
+        panel.title = "Wheel mode: click when you switch"
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        modes.target = self
+        modes.action = #selector(modeClicked)
+        modes.controlSize = .large
+        modes.segmentDistribution = .fillEqually
+        status.textColor = .secondaryLabelColor
+
+        let stack = NSStackView(views: [modes, status])
+        stack.orientation = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = panel.contentView!
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            modes.widthAnchor.constraint(equalToConstant: 260)
+        ])
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 16, y: screen.maxY - 16))
+        }
+        panel.orderFrontRegardless()
+
+        listener.onWheel = { [weak self] in
+            guard let self, switches >= 0 else {
+                return
+            }
+            counts += 1
+            showStatus()
+        }
+        listener.start()
+        if !tap.start() {
+            log.write(["k": "note", "t": log.now, "text": "no CGEvent tap"])
+        }
+    }
+
+    private func showStatus() {
+        status.stringValue = "\(switches) switches, \(counts) wheel steps. Close when done."
+    }
+
+    @objc private func modeClicked() {
+        let mode: WheelMode = modes.selectedSegment == 0 ? .notched : .smooth
+        switches += 1
+        log.write(["k": "step", "t": log.now, "n": switches, "mode": mode.rawValue, "kind": "natural"])
+        showStatus()
+    }
+
+    func windowWillClose(_: Notification) {
+        log.write(["k": "end", "t": log.now, "complete": true])
+        NSApp.terminate(nil)
+    }
+}
+
 // MARK: - Main
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -458,7 +544,16 @@ case "record" where arguments.count == 4 && scripts[arguments[2]] != nil:
     app.setActivationPolicy(.regular)
     app.delegate = guide
     app.run()
+case "watch" where arguments.count == 3:
+    let log = Log(path: arguments[2])
+    log.write(["k": "meta", "script": "watch", "date": ISO8601DateFormatter().string(from: Date()),
+               "inputMonitoring": accessText])
+    let watcher = Watcher(log: log)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.delegate = watcher
+    app.run()
 default:
-    print("usage: wheel-recorder probe [seconds] | record <\(scripts.keys.sorted().joined(separator: "|"))> <out.jsonl>")
+    print("usage: wheel-recorder probe [seconds] | watch <out.jsonl> | record <\(scripts.keys.sorted().joined(separator: "|"))> <out.jsonl>")
     exit(2)
 }
