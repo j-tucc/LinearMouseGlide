@@ -1733,6 +1733,16 @@
           "description": "Set to `false` to let this scheme's events pass through without gliding.",
           "type": "boolean"
         },
+        "freeSpin": {
+          "default": "off",
+          "description": "When the main wheel scrolls like a trackpad instead of gliding, for wheels whose ratchet can be unlocked. `automatic` does so while the wheel's timing shows it spinning freely; it expects a mouse that sends one step per notch.",
+          "enum": [
+            "off",
+            "always",
+            "automatic"
+          ],
+          "type": "string"
+        },
         "leftMultiplier": {
           "default": 1,
           "description": "Extra multiplier for leftward side/tilt wheel input, for side wheels that are harder to turn one way.",

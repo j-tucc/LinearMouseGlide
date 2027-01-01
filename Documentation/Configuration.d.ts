@@ -250,6 +250,12 @@ declare namespace Scheme {
        * @default 1
        */
       leftMultiplier?: number;
+
+      /**
+       * @description When the main wheel scrolls like a trackpad instead of gliding, for wheels whose ratchet can be unlocked. `automatic` does so while the wheel's timing shows it spinning freely; it expects a mouse that sends one step per notch.
+       * @default "off"
+       */
+      freeSpin?: "off" | "always" | "automatic";
     };
 
     type Bidirectional<T> =

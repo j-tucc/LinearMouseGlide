@@ -29,11 +29,20 @@ final class GlideState: ObservableObject {
 
     private static let mouse = DeviceMatcher(category: .mouse)
 
+    /// The last wheel mode found while `freeSpin` is automatic.
+    @Published var wheelMode: WheelMode?
+
     private let configurationState: ConfigurationState = .shared
     private var subscriptions = Set<AnyCancellable>()
 
     init() {
         configurationState.$configuration
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &subscriptions)
+
+        Defaults.publisher(.glideEnabled, options: [])
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
@@ -44,6 +53,19 @@ final class GlideState: ObservableObject {
 // MARK: - Global settings
 
 extension GlideState {
+    /// The "Enable Glide" switch. It shows off while no scheme mentions Glide,
+    /// because nothing glides then, and turning it on adds the missing entry.
+    /// An explicit `enabled: false` is left alone; `GlideHealth` points it out.
+    var isOn: Bool {
+        get { Defaults[.glideEnabled] && configurationState.configuration.glideActivation != .unset }
+        set {
+            Defaults[.glideEnabled] = newValue
+            if newValue, configurationState.configuration.glideEnabledForAllMice == nil {
+                updateGlobal { _ in }
+            }
+        }
+    }
+
     private var globalGlide: Glide {
         scheme(forApp: nil).scrolling.glide
     }
@@ -64,6 +86,11 @@ extension GlideState {
             let stepped = (newValue / Glide.leftMultiplierStep).rounded() * Glide.leftMultiplierStep
             updateGlobal { $0.leftMultiplier = Decimal(string: String(format: "%.1f", stepped.clamped(to: Glide.leftMultiplierRange))) }
         }
+    }
+
+    var freeSpin: Glide.FreeSpin {
+        get { globalGlide.resolvedFreeSpin }
+        set { updateGlobal { $0.freeSpin = newValue } }
     }
 
     /// Enables gliding for all mice the first time the app runs, with Mouse

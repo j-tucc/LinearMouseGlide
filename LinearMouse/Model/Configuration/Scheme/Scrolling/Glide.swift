@@ -16,14 +16,30 @@ extension Scheme.Scrolling {
         /// Extra multiplier for leftward side/tilt wheel input, 1.0...3.0, to
         /// make up for a side wheel that is harder to turn one way.
         var leftMultiplier: Decimal?
+        /// When the main wheel scrolls like a trackpad instead of gliding.
+        var freeSpin: FreeSpin?
+
+        /// For wheels with a ratchet lock that can be released.
+        enum FreeSpin: String, Codable, CaseIterable {
+            case off, always
+            /// While `WheelModeDetector` finds the wheel spinning freely.
+            case automatic
+        }
 
         init() {}
 
-        init(enabled: Bool? = nil, speed: Decimal? = nil, reverse: Bool? = nil, leftMultiplier: Decimal? = nil) {
+        init(
+            enabled: Bool? = nil,
+            speed: Decimal? = nil,
+            reverse: Bool? = nil,
+            leftMultiplier: Decimal? = nil,
+            freeSpin: FreeSpin? = nil
+        ) {
             self.enabled = enabled
             self.speed = speed
             self.reverse = reverse
             self.leftMultiplier = leftMultiplier
+            self.freeSpin = freeSpin
         }
     }
 }
@@ -51,6 +67,10 @@ extension Scheme.Scrolling.Glide {
         (leftMultiplier ?? 1).asTruncatedDouble.clamped(to: Self.leftMultiplierRange)
     }
 
+    var resolvedFreeSpin: FreeSpin {
+        freeSpin ?? .off
+    }
+
     func merge(into glide: inout Self) {
         if let enabled {
             glide.enabled = enabled
@@ -66,6 +86,10 @@ extension Scheme.Scrolling.Glide {
 
         if let leftMultiplier {
             glide.leftMultiplier = leftMultiplier
+        }
+
+        if let freeSpin {
+            glide.freeSpin = freeSpin
         }
     }
 
