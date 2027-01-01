@@ -6,6 +6,8 @@
 //   wheel-recorder probe [seconds]           which interfaces open, and how many reports each sends
 //   wheel-recorder record <script> <out>     guided, labelled recording (see `scripts` below)
 //   wheel-recorder watch <out>               small panel to label the mode during normal use
+//   wheel-recorder live <out>                shows the mode it infers, as you scroll
+//   wheel-recorder replay <in>               prints what `live` would have shown for a recording
 //
 // It answers whether a mouse whose wheel can be switched between notched and
 // free-spinning says so over HID, and records the wheel input to compare.
@@ -182,7 +184,7 @@ final class HIDListener {
     static let productIDs = [0xD030, 0xD031, 0xD029, 0xD03F]
 
     let log: Log
-    var onWheel: (() -> Void)?
+    var onWheel: ((_ ms: Double, _ delta: Int) -> Void)?
     private(set) var interfaces: [Interface] = []
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
@@ -264,8 +266,8 @@ final class HIDListener {
                 record["b"] = hex(bytes)
             }
             interface.movesSinceLast = 0
-            if isWheel {
-                onWheel?()
+            if bytes[6] != 0 {
+                onWheel?(log.ms(time), Int(Int8(bitPattern: bytes[6])))
             }
         } else {
             record["b"] = hex(bytes)
@@ -353,7 +355,7 @@ final class Guide: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         buildWindow()
-        listener.onWheel = { [weak self] in
+        listener.onWheel = { [weak self] _, _ in
             guard let self else {
                 return
             }
@@ -489,7 +491,7 @@ final class Watcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         panel.orderFrontRegardless()
 
-        listener.onWheel = { [weak self] in
+        listener.onWheel = { [weak self] _, _ in
             guard let self, switches >= 0 else {
                 return
             }
@@ -517,6 +519,204 @@ final class Watcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
         log.write(["k": "end", "t": log.now, "complete": true])
         NSApp.terminate(nil)
     }
+}
+
+// MARK: - Live detection
+
+/// Tuned for speed: the fastest settings that made no false switch on the
+/// 2026-12-31 recordings. See detect.py for the more careful version.
+struct LiveDetector {
+    static let strokeGap = 110.0 // ms without a count, or a change of direction, ends a stroke
+    static let smoothCounts = 10 // notched strokes had 8 at most, real smooth scrolls 17 at least
+    static let quickGap = 65.0 // ms; slower strokes look alike in both modes
+
+    private(set) var mode: WheelMode?
+    private(set) var reason = ""
+    private(set) var stroke: [Double] = []
+    private var down = false
+
+    /// Takes one wheel count. Returns true when the verdict changed.
+    mutating func feed(_ ms: Double, _ delta: Int) -> Bool {
+        var changed = expire(at: ms)
+        if !stroke.isEmpty, (delta < 0) != down {
+            changed = endStroke() || changed
+        }
+        down = delta < 0
+        stroke.append(ms)
+        if stroke.count >= Self.smoothCounts {
+            changed = decide(.smooth, "\(Self.smoothCounts) steps without a pause") || changed
+        }
+        return changed
+    }
+
+    /// Ends the stroke if nothing has arrived for `strokeGap`.
+    mutating func expire(at ms: Double) -> Bool {
+        guard let last = stroke.last, ms - last > Self.strokeGap else {
+            return false
+        }
+        return endStroke()
+    }
+
+    mutating func correct(to mode: WheelMode) {
+        self.mode = mode
+        reason = "you corrected it"
+        stroke = []
+    }
+
+    private mutating func endStroke() -> Bool {
+        let count = stroke.count
+        let gaps = zip(stroke, stroke.dropFirst()).map { $1 - $0 }.sorted()
+        stroke = []
+        guard count < Self.smoothCounts else {
+            return false
+        }
+        guard count >= 3, gaps[(gaps.count - 1) / 2] <= Self.quickGap else {
+            reason = "too slow or short to tell, keeping the last answer"
+            return false
+        }
+        return decide(.notched, "stopped after a quick stroke of \(count) steps")
+    }
+
+    private mutating func decide(_ new: WheelMode, _ why: String) -> Bool {
+        reason = why
+        guard new != mode else {
+            return false
+        }
+        mode = new
+        return true
+    }
+}
+
+/// Floats without taking focus and shows the inferred mode. "Wrong" flips it
+/// and logs the mistake, so normal use doubles as a test.
+final class LiveWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let log: Log
+    private let listener: HIDListener
+    private var detector = LiveDetector()
+    private var expiry: DispatchWorkItem?
+    private var mistakes = 0
+    private var panel: NSPanel!
+    private let verdict = NSTextField(labelWithString: "Scroll to start")
+    private let reason = NSTextField(labelWithString: " ")
+    private let stroke = NSTextField(labelWithString: "Steps in this stroke: 0")
+    private let wrong = NSButton(title: "Wrong", target: nil, action: nil)
+
+    init(log: Log) {
+        self.log = log
+        listener = HIDListener(log: log)
+    }
+
+    func applicationDidFinishLaunching(_: Notification) {
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 190),
+            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false
+        )
+        panel.title = "Wheel mode, live"
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        verdict.font = .systemFont(ofSize: 44, weight: .bold)
+        verdict.textColor = .secondaryLabelColor
+        reason.textColor = .secondaryLabelColor
+        stroke.textColor = .secondaryLabelColor
+        stroke.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        wrong.bezelStyle = .rounded
+        wrong.target = self
+        wrong.action = #selector(wrongClicked)
+        wrong.isEnabled = false
+
+        let stack = NSStackView(views: [verdict, reason, stroke, wrong])
+        stack.orientation = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = panel.contentView!
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        ])
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 16, y: screen.maxY - 16))
+        }
+        panel.orderFrontRegardless()
+
+        listener.onWheel = { [weak self] ms, delta in self?.received(ms, delta) }
+        listener.start()
+    }
+
+    private func received(_ ms: Double, _ delta: Int) {
+        let started = detector.stroke.first ?? ms
+        show(changed: detector.feed(ms, delta), after: ms - started)
+
+        // The pause that ends a notched stroke is only visible as silence.
+        expiry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else {
+                return
+            }
+            let started = detector.stroke.first ?? ms
+            show(changed: detector.expire(at: log.now), after: log.now - started)
+        }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(LiveDetector.strokeGap) + 2), execute: work)
+    }
+
+    private func show(changed: Bool, after ms: Double) {
+        if changed, let mode = detector.mode {
+            log.write(["k": "guess", "t": log.now, "mode": mode.rawValue, "after": ms, "why": detector.reason])
+            reason.stringValue = String(format: "%@ (%.2f s)", detector.reason, ms / 1000)
+        } else if detector.stroke.isEmpty {
+            reason.stringValue = detector.reason
+        }
+        if let mode = detector.mode {
+            verdict.stringValue = mode.rawValue.uppercased()
+            verdict.textColor = mode == .smooth ? .systemGreen : .systemBlue
+            wrong.isEnabled = true
+        }
+        if !detector.stroke.isEmpty {
+            stroke.stringValue = "Steps in this stroke: \(detector.stroke.count)"
+        }
+    }
+
+    @objc private func wrongClicked() {
+        guard let mode = detector.mode else {
+            return
+        }
+        let right: WheelMode = mode == .smooth ? .notched : .smooth
+        mistakes += 1
+        log.write(["k": "wrong", "t": log.now, "was": mode.rawValue, "mode": right.rawValue])
+        detector.correct(to: right)
+        show(changed: false, after: 0)
+        wrong.title = "Wrong  (\(mistakes))"
+    }
+
+    func windowWillClose(_: Notification) {
+        log.write(["k": "end", "t": log.now, "complete": true])
+        NSApp.terminate(nil)
+    }
+}
+
+/// Prints each change of verdict, to check this port against the recordings.
+func replay(_ path: String) {
+    var detector = LiveDetector()
+    var last = 0.0
+    func report(_ changed: Bool, _ ms: Double) {
+        if changed, let mode = detector.mode {
+            print(String(format: "%.1f %@", ms, mode.rawValue))
+        }
+    }
+    for line in (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n") ?? [] {
+        guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let wheel = record["wheel"] as? Int, wheel != 0, let ms = record["t"] as? Double else {
+            continue
+        }
+        report(detector.expire(at: ms), last + LiveDetector.strokeGap)
+        report(detector.feed(ms, wheel), ms)
+        last = ms
+    }
+    report(detector.expire(at: .infinity), last + LiveDetector.strokeGap)
 }
 
 // MARK: - Main
@@ -553,7 +753,18 @@ case "watch" where arguments.count == 3:
     app.setActivationPolicy(.accessory)
     app.delegate = watcher
     app.run()
+case "live" where arguments.count == 3:
+    let log = Log(path: arguments[2])
+    log.write(["k": "meta", "script": "live", "date": ISO8601DateFormatter().string(from: Date()),
+               "inputMonitoring": accessText])
+    let live = LiveWindow(log: log)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    app.delegate = live
+    app.run()
+case "replay" where arguments.count == 3:
+    replay(arguments[2])
 default:
-    print("usage: wheel-recorder probe [seconds] | watch <out.jsonl> | record <\(scripts.keys.sorted().joined(separator: "|"))> <out.jsonl>")
+    print("usage: wheel-recorder probe [seconds] | live <out.jsonl> | replay <in.jsonl> | watch <out.jsonl> | record <\(scripts.keys.sorted().joined(separator: "|"))> <out.jsonl>")
     exit(2)
 }
