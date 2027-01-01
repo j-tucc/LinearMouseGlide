@@ -53,6 +53,7 @@ private let readDown = "Scroll DOWN as if reading a page, for about 5 seconds"
 private let readUp = "Scroll UP as if reading a page, for about 5 seconds"
 private let fastDown = "Scroll DOWN fast: 4 hard flicks, letting the wheel stop each time"
 private let fastUp = "Scroll UP fast: 4 hard flicks, letting the wheel stop each time"
+private let gentle = "Scroll GENTLY for about 15 seconds: the small, regular\nscrolls you normally make, in either direction"
 private let mixed = "Scroll however you like, both directions, for about 8 seconds"
 
 let scripts: [String: [Step]] = [
@@ -96,6 +97,12 @@ let scripts: [String: [Step]] = [
         Step(mode: .off, kind: "toggle-while-off", text: "While it's off, press the wheel-mode button\nonce → NOTCHED. Then press SPACE"),
         notched("power-on", "Turn the mouse back ON, wait until the\npointer moves, then press SPACE"),
         notched("read-down", readDown)
+    ],
+    // The scrolls that look most alike in both modes, twice each: one half to
+    // tune on, one to score.
+    "gentle": [
+        notched("gentle", gentle), toggle(to: .smooth), smooth("gentle", gentle),
+        toggle(to: .notched), notched("gentle", gentle), toggle(to: .smooth), smooth("gentle", gentle)
     ],
     // Short pass for another connection (Bluetooth or cable).
     "short": [
