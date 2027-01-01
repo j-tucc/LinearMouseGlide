@@ -17,6 +17,9 @@ import os.log
 /// crashed Mouse Glide), and every frame posts a fresh copy rather than
 /// re-posting one shared event.
 ///
+/// With `trackpadLike`, vertical steps drive a `FlywheelScrollingEngine`
+/// instead, and its frames are posted as one trackpad gesture.
+///
 /// It also fails open: a wheel event is only swallowed when frames can replay
 /// it. If no frame follows within `stallTimeout`, the remaining distance is
 /// delivered at once; repeated stalls switch to passing wheel events through
@@ -32,6 +35,9 @@ final class GlideScrollingEngine {
     static let minimumDelta = 26.0
     /// Gliding stops once a frame would move this many points or fewer.
     static let stopThreshold = 1.0
+    /// How far a trackpad-like step goes, compared with a gliding one. Fast
+    /// spins double it, so they travel a little further than a glide.
+    static let trackpadLikeScale = 0.625
 
     /// A glide with no frame for this long is flushed and its frame source rebuilt.
     static let stallTimeout: TimeInterval = 0.15
@@ -47,6 +53,10 @@ final class GlideScrollingEngine {
     private var position = 0.0
     private var target = 0.0
     private var lastDelta = 0.0
+    /// Active while not idle. What is left of a glide then fades out with it.
+    private var flywheel = FlywheelScrollingEngine()
+    /// Ends a gesture that a glide took over from; posted before the next frame.
+    private var gestureEnd: CGEvent?
     private var enabled = Defaults[.glideEnabled]
     private var lastTickAt: UInt64 = 0
     private var stallTimes: [UInt64] = []
@@ -62,8 +72,12 @@ final class GlideScrollingEngine {
 
     /// Frames are copies of events already addressed by the window server,
     /// re-entering where they were captured, so they keep their target and
-    /// never move the cursor.
+    /// never move the cursor. AppKit scrolls and bounces on their phases alone,
+    /// without the gesture events that accompany a real trackpad's.
     var post: (CGEvent) -> Void = { $0.post(tap: .cgAnnotatedSessionEventTap) }
+
+    /// Makes sure `tick` runs for every display frame. Tests run it themselves.
+    lazy var startsFrames: () -> Bool = { [unowned self] in startDisplayLink() }
 
     init() {
         Defaults.observe(.glideEnabled, options: []) { [weak self] change in
@@ -83,13 +97,25 @@ final class GlideScrollingEngine {
         }
     }
 
+    /// False for trackpads and Magic Mouse, which already scroll smoothly.
+    static func isWheelStep(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0
+            && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0
+            && event.getIntegerValueField(.scrollWheelEventScrollCount) == 0
+    }
+
     /// Returns true when the event was consumed and will be replayed as a glide.
     /// `leftMultiplier` scales leftward horizontal wheel input only.
-    func feed(_ event: CGEvent, speed: Double, reverse: Bool, leftMultiplier: Double = 1) -> Bool {
-        // Trackpads and Magic Mouse already scroll smoothly.
-        guard event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0,
-              event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0,
-              event.getIntegerValueField(.scrollWheelEventScrollCount) == 0 else {
+    /// `trackpadLike` applies to plain vertical input: shortcuts such as
+    /// Command-scroll to zoom work in notches, and keep gliding.
+    func feed(
+        _ event: CGEvent,
+        speed: Double,
+        reverse: Bool,
+        leftMultiplier: Double = 1,
+        trackpadLike: Bool = false
+    ) -> Bool {
+        guard Self.isWheelStep(event) else {
             return false
         }
 
@@ -122,7 +148,7 @@ final class GlideScrollingEngine {
         }
 
         // Only swallow the event once frames can replay it.
-        guard startDisplayLink() else {
+        guard startsFrames() else {
             enterBypass(reason: NSLocalizedString("Glide couldn't start its display timer.", comment: ""))
             return false
         }
@@ -139,12 +165,35 @@ final class GlideScrollingEngine {
         }
         let clamped = delta > 0 ? max(delta, Self.minimumDelta) : min(delta, -Self.minimumDelta)
 
+        let followsWheel = trackpadLike && !isHorizontalInput
+            && event.flags.isDisjoint(with: [.maskCommand, .maskAlternate, .maskControl, .maskShift])
+
         withLock {
+            if followsWheel {
+                // What is left of a glide fades out along with the flywheel,
+                // unless it went another way.
+                if horizontal || (target - position) * clamped < 0 {
+                    target = position
+                }
+                template = copy
+                horizontal = false
+                lastDelta = 0
+                flywheel.step(at: Self.seconds(now), distance: speed * Self.trackpadLikeScale * clamped)
+                return
+            }
+            let wasFollowingWheel = !flywheel.isIdle
+            if wasFollowingWheel {
+                endFlywheel()
+            }
+
             template = copy
             // Shift turns a vertical wheel sideways, as in the original. Unlike
             // the original, horizontal wheels (tilt or side wheels) also glide
             // sideways instead of being redirected vertically.
             horizontal = isHorizontalInput || event.flags.contains(.maskShift)
+            if wasFollowingWheel, horizontal {
+                lastDelta = 0
+            }
             if clamped * lastDelta <= 0 {
                 target = speed * scale * clamped
                 position = 0
@@ -164,12 +213,16 @@ final class GlideScrollingEngine {
         if let link = currentDisplayLink() {
             CVDisplayLinkStop(link)
         }
-        let wasBypassing = withLock { () -> Bool in
+        let (wasBypassing, gestureEnd) = withLock { () -> (Bool, CGEvent?) in
+            let gestureEnd = takeGestureEnd()
             resetGlide()
             let wasBypassing = bypassing
             bypassing = false
             stallTimes.removeAll()
-            return wasBypassing
+            return (wasBypassing, gestureEnd)
+        }
+        if let gestureEnd {
+            post(gestureEnd)
         }
         if wasBypassing {
             GlideHealth.shared.report(.frames, problem: nil)
@@ -193,11 +246,11 @@ final class GlideScrollingEngine {
     /// Runs on the watchdog queue. If no frame has run since the wheel event
     /// was swallowed, deliver its whole remaining distance now.
     private func checkForStall(fedAt: UInt64) {
-        let stalled = withLock { () -> (remaining: Double, template: CGEvent, horizontal: Bool)? in
+        let stalled = withLock { () -> (remaining: Double, template: CGEvent, horizontal: Bool, end: CGEvent?)? in
             guard let template, lastTickAt < fedAt else {
                 return nil
             }
-            let result = (target - position, template, horizontal)
+            let result = (target - position + flywheel.remaining, template, horizontal, takeGestureEnd())
             resetGlide()
             return result
         }
@@ -205,6 +258,9 @@ final class GlideScrollingEngine {
             return
         }
 
+        if let end = stalled.end {
+            post(end)
+        }
         if abs(stalled.remaining) >= 1 {
             postFrame(from: stalled.template, step: stalled.remaining, horizontal: stalled.horizontal)
         }
@@ -295,35 +351,7 @@ final class GlideScrollingEngine {
             }
         #endif
 
-        let now = Self.now()
-        let (step, template, horizontal, recovered) = withLock { () -> (Double, CGEvent?, Bool, Bool) in
-            lastTickAt = now
-            let recovered = bypassing
-            if recovered {
-                bypassing = false
-                stallTimes.removeAll()
-            }
-
-            let step = (target - position) * Self.easing
-            let template = self.template
-            if abs(step) <= Self.stopThreshold {
-                // Reset under the lock so input arriving now starts a fresh glide.
-                resetGlide()
-            } else {
-                position += step
-            }
-            return (step, template, self.horizontal, recovered)
-        }
-
-        if recovered {
-            GlideHealth.shared.report(.frames, problem: nil)
-        }
-
-        if let template {
-            postFrame(from: template, step: step, horizontal: horizontal)
-        }
-
-        if abs(step) <= Self.stopThreshold, let link = currentDisplayLink() {
+        if tick(at: Self.now()), let link = currentDisplayLink() {
             CVDisplayLinkStop(link)
             if withLock({ self.template != nil }) {
                 CVDisplayLinkStart(link)
@@ -331,9 +359,65 @@ final class GlideScrollingEngine {
         }
     }
 
+    /// Posts one display frame. Returns true when nothing is left to scroll.
+    func tick(at now: UInt64) -> Bool {
+        var events: [CGEvent] = []
+        let (finished, recovered) = withLock { () -> (Bool, Bool) in
+            lastTickAt = now
+            let recovered = bypassing
+            if recovered {
+                bypassing = false
+                stallTimes.removeAll()
+            }
+
+            if let gestureEnd {
+                events.append(gestureEnd)
+                self.gestureEnd = nil
+            }
+
+            let step = (target - position) * Self.easing
+            guard let template else {
+                return (true, recovered)
+            }
+            if !flywheel.isIdle {
+                let isGliding = abs(step) > Self.stopThreshold
+                position = isGliding ? position + step : target
+                for frame in flywheel.frame(at: Self.seconds(now), extra: isGliding ? step : 0) {
+                    if let event = Self.gestureEvent(from: template, points: frame.delta, phase: frame.phase) {
+                        events.append(event)
+                    }
+                }
+            } else {
+                if let event = Self.glideEvent(from: template, step: step, horizontal: horizontal) {
+                    events.append(event)
+                }
+                position += step
+            }
+
+            // Reset under the lock so input arriving now starts a fresh glide.
+            let finished = flywheel.isIdle && abs(step) <= Self.stopThreshold
+            if finished {
+                resetGlide()
+            }
+            return (finished, recovered)
+        }
+
+        if recovered {
+            GlideHealth.shared.report(.frames, problem: nil)
+        }
+        events.forEach(post)
+        return finished
+    }
+
     private func postFrame(from template: CGEvent, step: Double, horizontal: Bool) {
+        if let event = Self.glideEvent(from: template, step: step, horizontal: horizontal) {
+            post(event)
+        }
+    }
+
+    private static func glideEvent(from template: CGEvent, step: Double, horizontal: Bool) -> CGEvent? {
         guard let event = template.copy() else {
-            return
+            return nil
         }
         event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: horizontal ? 0 : step)
         event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: horizontal ? step : 0)
@@ -341,13 +425,56 @@ final class GlideScrollingEngine {
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: 0)
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.isLinearMouseSyntheticEvent = true
-        post(event)
+        return event
+    }
+
+    private static func gestureEvent(
+        from template: CGEvent,
+        points: Double,
+        phase: FlywheelScrollingEngine.Phase
+    ) -> CGEvent? {
+        guard let event = glideEvent(from: template, step: points, horizontal: false) else {
+            return nil
+        }
+        let scrollPhase: CGScrollPhase
+        switch phase {
+        case .began: scrollPhase = .began
+        case .changed: scrollPhase = .changed
+        case .ended: scrollPhase = .ended
+        }
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(scrollPhase.rawValue))
+        // Apps that read lines rather than points expect 10 points a line.
+        // Setting lines also sets points, so these go in this order.
+        event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64(points / 10))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: points / 10)
+        event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: points)
+        return event
     }
 
     // MARK: - Helpers
 
+    /// The event that closes an open gesture, if there is one. Apps would
+    /// otherwise wait for its end. Call with `lock` held.
+    private func takeGestureEnd() -> CGEvent? {
+        defer { gestureEnd = nil }
+        guard flywheel.isGestureOpen, let template else {
+            return gestureEnd
+        }
+        return Self.gestureEvent(from: template, points: 0, phase: .ended)
+    }
+
+    /// Hands what the flywheel hasn't sent yet to a glide. Call with `lock` held.
+    private func endFlywheel() {
+        gestureEnd = takeGestureEnd()
+        target = target - position + flywheel.remaining
+        position = 0
+        lastDelta = target
+        flywheel = FlywheelScrollingEngine()
+    }
+
     /// Call with `lock` held.
     private func resetGlide() {
+        flywheel = FlywheelScrollingEngine()
         template = nil
         position = 0
         target = 0
@@ -356,6 +483,10 @@ final class GlideScrollingEngine {
 
     private static func now() -> UInt64 {
         clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    }
+
+    private static func seconds(_ nanoseconds: UInt64) -> Double {
+        Double(nanoseconds) / 1_000_000_000
     }
 
     private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 {

@@ -29,6 +29,9 @@ final class GlideState: ObservableObject {
 
     private static let mouse = DeviceMatcher(category: .mouse)
 
+    /// The last wheel mode found while `freeSpin` is automatic.
+    @Published var wheelMode: WheelMode?
+
     private let configurationState: ConfigurationState = .shared
     private var subscriptions = Set<AnyCancellable>()
 
@@ -64,6 +67,11 @@ extension GlideState {
             let stepped = (newValue / Glide.leftMultiplierStep).rounded() * Glide.leftMultiplierStep
             updateGlobal { $0.leftMultiplier = Decimal(string: String(format: "%.1f", stepped.clamped(to: Glide.leftMultiplierRange))) }
         }
+    }
+
+    var freeSpin: Glide.FreeSpin {
+        get { globalGlide.resolvedFreeSpin }
+        set { updateGlobal { $0.freeSpin = newValue } }
     }
 
     /// Enables gliding for all mice the first time the app runs, with Mouse

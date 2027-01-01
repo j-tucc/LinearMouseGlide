@@ -27,6 +27,8 @@ final class GlideEventTap {
     private var configuration = Configuration()
     private var routes: [RouteKey: Scheme.Scrolling.Glide] = [:]
     private var subscriptions = Set<AnyCancellable>()
+    /// One per mouse, by device ID. Tap thread only.
+    private var wheelModes: [Int32?: WheelModeDetector] = [:]
 
     // Main thread only, except `tap`, which the tap thread also sets and
     // reads (to re-enable itself), so it goes through `lock`.
@@ -243,21 +245,49 @@ final class GlideEventTap {
 
         guard !event.isLinearMouseSyntheticEvent,
               engine.isEnabled,
-              let glide = glide(for: event),
+              case let device = DeviceManager.shared.deviceFromCGEvent(event),
+              let glide = glide(for: event, from: device),
               glide.isEnabled,
               engine.feed(
                   event,
                   speed: glide.resolvedSpeed,
                   reverse: glide.isReversed,
-                  leftMultiplier: glide.resolvedLeftMultiplier
+                  leftMultiplier: glide.resolvedLeftMultiplier,
+                  trackpadLike: isTrackpadLike(event, from: device, freeSpin: glide.resolvedFreeSpin)
               ) else {
             return Unmanaged.passUnretained(event)
         }
         return nil
     }
 
-    private func glide(for event: CGEvent) -> Scheme.Scrolling.Glide? {
-        let device = DeviceManager.shared.deviceFromCGEvent(event)
+    private func isTrackpadLike(
+        _ event: CGEvent,
+        from device: Device?,
+        freeSpin: Scheme.Scrolling.Glide.FreeSpin
+    ) -> Bool {
+        guard freeSpin == .automatic else {
+            return freeSpin == .always
+        }
+
+        let id = device?.id
+        var detector = wheelModes[id] ?? WheelModeDetector()
+        let delta = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+        // Not `isContinuous`, which a scroll distance in pixels also sets.
+        if delta != 0, GlideScrollingEngine.isWheelStep(event) {
+            let previous = detector.mode
+            detector.step(at: ProcessInfo.processInfo.systemUptime, isForward: delta > 0)
+            wheelModes[id] = detector
+            if let mode = detector.mode, mode != previous {
+                os_log("Wheel mode: %{public}@", log: Self.log, type: .info, String(describing: mode))
+                DispatchQueue.main.async {
+                    GlideState.shared.wheelMode = mode
+                }
+            }
+        }
+        return detector.mode == .freeSpinning
+    }
+
+    private func glide(for event: CGEvent, from device: Device?) -> Scheme.Scrolling.Glide? {
         // The window server leaves 1 (launchd) when it found no target app.
         let targetPid = pid_t(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
         let pid = targetPid > 1 ? targetPid : nil

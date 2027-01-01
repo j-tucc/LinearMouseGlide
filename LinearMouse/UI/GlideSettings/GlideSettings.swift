@@ -63,8 +63,7 @@ struct GlideSettings: View {
 
                         GlideRow(
                             "Side Wheel Left Boost",
-                            subtitle: "Extra speed when turning the side wheel left",
-                            showsDivider: false
+                            subtitle: "Extra speed when turning the side wheel left"
                         ) {
                             VStack(spacing: 2) {
                                 GlideSpeedSlider(
@@ -83,6 +82,16 @@ struct GlideSettings: View {
                                 .font(.system(size: 12))
                             }
                             .frame(width: 240)
+                        }
+
+                        GlideRow("Free-Spinning Wheel", subtitle: freeSpinSubtitle, showsDivider: false) {
+                            Picker("Free-Spinning Wheel", selection: $glide.freeSpin) {
+                                Text("Off").tag(Scheme.Scrolling.Glide.FreeSpin.off)
+                                Text("Always").tag(Scheme.Scrolling.Glide.FreeSpin.always)
+                                Text("Automatic").tag(Scheme.Scrolling.Glide.FreeSpin.automatic)
+                            }
+                            .labelsHidden()
+                            .frame(width: 200)
                         }
                     }
                     .opacity(glideEnabled ? 1 : 0.5)
@@ -109,6 +118,17 @@ struct GlideSettings: View {
                 primaryButton: .default(Text("Restart"), action: AppLanguage.relaunch),
                 secondaryButton: .cancel(Text("Later"))
             )
+        }
+    }
+
+    private var freeSpinSubtitle: LocalizedStringKey {
+        guard glide.freeSpin == .automatic else {
+            return "Scroll like a trackpad while the wheel spins freely"
+        }
+        switch glide.wheelMode {
+        case .none: return "Give the wheel a spin so its mode can be detected"
+        case .notched: return "Detected: notched, so scrolling glides"
+        case .freeSpinning: return "Detected: spinning freely, so it scrolls like a trackpad"
         }
     }
 
